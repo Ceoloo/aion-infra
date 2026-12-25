@@ -13,7 +13,7 @@ This changes the staging workflow from automatically deploying on main to
 **explicit workflow_dispatch from main**, with:
 
 - `target=staging`, `change_ticket=AIO-121`, and an exact reviewed
-  `runtime_image=ghcr.io/ceoloo/aion-runtime:<40-hex-commit-sha>` input.
+  digest-pinned `runtime_image=ghcr.io/ceoloo/aion-runtime@sha256:<digest>` and separate full `runtime_git_sha`. An exact approved prior digest/SHA, saved plan and private reviewed qualification packet are mandatory. See [reviewed staging release](reviewed-staging-release.md).
 - Configured GitHub **staging Environment** with required reviewers. This is
   **an external administrative policy**; YAML alone does not activate human
   review. An AIO ticket string is provenance, not permission.
@@ -37,12 +37,11 @@ aion-infra **consumes** it and builds nothing.
 | Workflow | Trigger | Does |
 |---|---|---|
 | `validate.yml` | every PR + push to `main` | fmt, validate, tfsec (advisory), infra portability + verify, gitleaks, staging plan (if cloud auth configured) — **always runs, provider-independent** |
-| `deploy-gcp.yml` (staging) | **manual dispatch on `main`** with reviewed immutable runtime image and AIO change ticket; GCP configured + staging Environment reviewers | approved request → migrate job → roll service → smoke |
+| `deploy-gcp.yml` (staging) | **manual dispatch on `main`** with reviewed immutable runtime image and AIO change ticket; GCP configured + staging Environment reviewers | protected review → verified prior revision → saved no-change plan → migrate exact digest → roll → verify revision digest/SHA/readiness |
 | `deploy-gcp.yml` (production) | manual dispatch, `main` only **and GCP configured** | **required-reviewer approval** → same steps with prod identity |
 | `deploy-vps.yml` | manual dispatch | resolve immutable image → SSH → pull → migrate → roll → readiness → smoke |
 
-Both GCP environments deploy through the same `gcp-deploy` composite action, so
-they behave identically (aion-infra §44).
+Production retains the existing `gcp-deploy` composite action. Staging uses a separate exact-digest, reviewed-plan release path; both consume the same Runtime artifact and migration entrypoint.
 
 ### Readiness gate (provider dormant until configured)
 
@@ -51,19 +50,20 @@ The GCP deploy jobs carry an `if` guard requiring
 service-account var to be set. Until GCP is configured the jobs are **skipped**
 (not failed), so an unprovisioned provider produces no noisy red runs and a
 genuine failure is unambiguous. Setting the vars makes the GCP jobs eligible. Staging additionally
-requires an explicit main-branch workflow dispatch with a pinned image and
-ticket, plus a separately configured required-reviewer policy. `validate.yml` is **never** gated — credential-free checks run regardless.
+requires an explicit main-branch workflow dispatch, exact candidate and prior immutable digest/full SHA, private reviewed no-change plan and qualification packet, protected Environment secret references and external required-reviewer policy; there is no automatic staging activation. `validate.yml` is **never** gated — credential-free checks run regardless.
 
 ### Immutable release (no bare `:latest`)
 
-Deployments resolve and persist an **immutable** runtime reference
+The existing production resolution path uses a runtime commit-SHA tag. A tag alone is not content-addressed. The reviewed staging path requires a verified manifest digest and separate full Runtime commit, with no fallback. Production's current behavior is unchanged.
+
+Production deployments currently resolve a runtime reference
 `ghcr.io/ceoloo/aion-runtime:<runtime-commit-sha>` (the `resolve` job/step reads
 aion-runtime's `main` HEAD SHA, or you pin one via the `runtime_image` dispatch
 input). `:latest` remains as convenience metadata but is never the deployed
 reference — so rollback is deterministic and `/health`'s `git_sha` answers
 "exactly which runtime is this?".
 
-## Release steps (per environment)
+## Existing production release steps (staging uses the separate reviewed path above)
 
 1. **Resolve immutable image** — `ghcr.io/ceoloo/aion-runtime:<sha>` (from the
    aion-runtime main HEAD, or an explicit pin). aion-infra builds no image.
@@ -134,15 +134,14 @@ TF_VAR_app_password=... TF_VAR_migrator_password=... \
   terraform apply -var project_id=<staging-project>
 ```
 
-Then the pipeline builds an image, runs the migration job, and rolls the service.
+This is a distinct human-authorized bootstrap operation, not part of the reviewed staging release workflow. The staging release requires a previously established trusted baseline; no new infrastructure can be created by its no-change release plan.
 
 ## Rollback (§47)
 
 Because aion-data migrations are forward-only, prefer **restore previous runtime
 + forward-fix schema** over restoring the database:
 
-- **Runtime rollback**: redeploy the previous image SHA
-  (`gcloud run services update --image <prev-sha>`) — instant, no DB change.
+- **Runtime rollback**: restoring a previous *immutable image digest* is eligible only after the exact prior/candidate transition was tested against the migrated schema. Never rerun the old migration/grants job against a newer schema. Otherwise stop and use an independently approved forward fix or restore plan.
 - **Infra rollback**: revert the Terraform change and `apply`.
 - **Schema**: never assume reversibility; write a forward migration. Restore the
   database only for genuine data loss/corruption
