@@ -1,0 +1,35 @@
+name: Validate solo synthetic bootstrap (offline schema only)
+on:
+  pull_request:
+    paths:
+      - 'providers/gcp/terraform/environments/solo-synthetic-*/**'
+      - 'providers/gcp/terraform/modules/solo-synthetic-workloads/**'
+      - 'scripts/solo-bootstrap-guard.py'
+      - 'tests/test_solo_bootstrap.py'
+      - '.github/workflows/validate-solo-synthetic-bootstrap.yml'
+permissions:
+  contents: read
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: PYTHONDONTWRITEBYTECODE=1 python3 tests/test_solo_bootstrap.py -v
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd
+        with:
+          terraform_version: '1.9.8'
+          terraform_wrapper: false
+      - name: Parse locked provider schemas locally (no backend, plan, auth or apply)
+        env:
+          CHECKPOINT_DISABLE: '1'
+        run: |
+          set -euo pipefail
+          for dir in providers/gcp/terraform/environments/solo-synthetic-foundation \
+            providers/gcp/terraform/environments/solo-synthetic-baseline \
+            providers/gcp/terraform/modules/solo-synthetic-workloads; do
+            terraform -chdir="$dir" init -backend=false -input=false -lockfile=readonly
+            terraform -chdir="$dir" validate
+          done

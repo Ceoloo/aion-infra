@@ -1,0 +1,536 @@
+{
+  "terraform": {
+    "required_version": "= 1.9.8",
+    "required_providers": {
+      "google": {
+        "source": "hashicorp/google",
+        "version": ">= 5.30.0, < 7.0.0"
+      }
+    },
+    "backend": {
+      "gcs": {
+        "prefix": "solo-synthetic-baseline"
+      }
+    }
+  },
+  "provider": {
+    "google": {
+      "project": "${var.project_id}",
+      "region": "us-central1"
+    }
+  },
+  "variable": {
+    "project_id": {
+      "type": "string",
+      "sensitive": true,
+      "validation": {
+        "condition": "${can(regex(\"^aion-solo-[a-z0-9-]{4,20}$\", var.project_id))}",
+        "error_message": "Use a dedicated solo project."
+      }
+    },
+    "project_number": {
+      "type": "string",
+      "sensitive": true,
+      "validation": {
+        "condition": "${can(regex(\"^[0-9]{6,20}$\", var.project_number))}",
+        "error_message": "Verified numeric project number required."
+      }
+    },
+    "review_packet_sha256": {
+      "type": "string",
+      "sensitive": false,
+      "validation": {
+        "condition": "${can(regex(\"^[a-f0-9]{64}$\", var.review_packet_sha256))}",
+        "error_message": "Private review packet SHA-256 required; a hash alone is not approval."
+      }
+    },
+    "policy_commit": {
+      "type": "string",
+      "sensitive": false,
+      "validation": {
+        "condition": "${can(regex(\"^[a-f0-9]{40}$\", var.policy_commit))}",
+        "error_message": "Exact accepted policy Docs commit required."
+      }
+    },
+    "db_tier": {
+      "type": "string",
+      "description": "Private reviewed bounded test tier (no HA).",
+      "validation": {
+        "condition": "${contains([\"db-f1-micro\", \"db-g1-small\", \"db-custom-1-3840\"], var.db_tier)}",
+        "error_message": "Only bounded synthetic-tier candidates allowed."
+      }
+    },
+    "db_disk_gib": {
+      "type": "number",
+      "description": "Private reviewed fixed synthetic disk size.",
+      "validation": {
+        "condition": "${var.db_disk_gib >= 10 && var.db_disk_gib <= 20 && floor(var.db_disk_gib) == var.db_disk_gib}",
+        "error_message": "Fixed bounded whole-GiB disk size required."
+      }
+    }
+  },
+  "data": {
+    "google_project": {
+      "target": {
+        "project_id": "${var.project_id}"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "target_guard": {
+        "input": {
+          "project_id": "${var.project_id}",
+          "expected_project_number": "${var.project_number}",
+          "review_packet_sha256": "${var.review_packet_sha256}",
+          "policy_commit": "${var.policy_commit}"
+        },
+        "lifecycle": {
+          "precondition": {
+            "condition": "${tostring(data.google_project.target.number) == var.project_number}",
+            "error_message": "Verified project number does not match target."
+          }
+        }
+      }
+    },
+    "google_service_account": {
+      "runtime": {
+        "project": "${var.project_id}",
+        "account_id": "aion-solo-runtime",
+        "display_name": "AION solo synthetic runtime",
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      },
+      "migrator": {
+        "project": "${var.project_id}",
+        "account_id": "aion-solo-migrator",
+        "display_name": "AION solo synthetic migrator",
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      },
+      "keycloak": {
+        "project": "${var.project_id}",
+        "account_id": "aion-solo-keycloak",
+        "display_name": "AION solo synthetic keycloak",
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_compute_network": {
+      "solo": {
+        "project": "${var.project_id}",
+        "name": "aion-solo-vpc",
+        "auto_create_subnetworks": false,
+        "routing_mode": "REGIONAL",
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_compute_subnetwork": {
+      "solo": {
+        "project": "${var.project_id}",
+        "name": "aion-solo-run-subnet",
+        "region": "us-central1",
+        "network": "${google_compute_network.solo.id}",
+        "ip_cidr_range": "10.80.0.0/26",
+        "private_ip_google_access": false,
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_compute_global_address": {
+      "psa": {
+        "project": "${var.project_id}",
+        "name": "aion-solo-psa",
+        "purpose": "VPC_PEERING",
+        "address_type": "INTERNAL",
+        "address": "10.81.0.0",
+        "prefix_length": 24,
+        "network": "${google_compute_network.solo.id}",
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_service_networking_connection": {
+      "psa": {
+        "network": "${google_compute_network.solo.id}",
+        "service": "servicenetworking.googleapis.com",
+        "reserved_peering_ranges": [
+          "${google_compute_global_address.psa.name}"
+        ],
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_compute_firewall": {
+      "deny_ingress": {
+        "project": "${var.project_id}",
+        "name": "aion-solo-deny-ingress",
+        "network": "${google_compute_network.solo.name}",
+        "direction": "INGRESS",
+        "priority": 65534,
+        "source_ranges": [
+          "0.0.0.0/0"
+        ],
+        "deny": {
+          "protocol": "all"
+        },
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      },
+      "allow_postgres": {
+        "project": "${var.project_id}",
+        "name": "aion-solo-allow-pg",
+        "network": "${google_compute_network.solo.name}",
+        "direction": "EGRESS",
+        "priority": 1000,
+        "destination_ranges": [
+          "10.81.0.0/24"
+        ],
+        "target_tags": [
+          "aion-solo-runtime",
+          "aion-solo-migrator",
+          "aion-solo-keycloak"
+        ],
+        "allow": {
+          "protocol": "tcp",
+          "ports": [
+            "5432"
+          ]
+        },
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      },
+      "deny_egress": {
+        "project": "${var.project_id}",
+        "name": "aion-solo-deny-egress",
+        "network": "${google_compute_network.solo.name}",
+        "direction": "EGRESS",
+        "priority": 65534,
+        "destination_ranges": [
+          "0.0.0.0/0"
+        ],
+        "deny": {
+          "protocol": "all"
+        },
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_sql_database_instance": {
+      "postgres": {
+        "project": "${var.project_id}",
+        "name": "aion-solo-pg",
+        "region": "us-central1",
+        "database_version": "POSTGRES_16",
+        "deletion_protection": false,
+        "settings": {
+          "tier": "${var.db_tier}",
+          "edition": "ENTERPRISE",
+          "availability_type": "ZONAL",
+          "disk_type": "PD_SSD",
+          "disk_size": "${var.db_disk_gib}",
+          "disk_autoresize": false,
+          "deletion_protection_enabled": false,
+          "backup_configuration": {
+            "enabled": true,
+            "point_in_time_recovery_enabled": true,
+            "transaction_log_retention_days": 1,
+            "backup_retention_settings": {
+              "retained_backups": 1,
+              "retention_unit": "COUNT"
+            }
+          },
+          "ip_configuration": {
+            "ipv4_enabled": false,
+            "private_network": "${google_compute_network.solo.id}",
+            "enable_private_path_for_google_cloud_services": false,
+            "ssl_mode": "ENCRYPTED_ONLY"
+          },
+          "user_labels": {
+            "profile": "solo-synthetic",
+            "managed_by": "terraform"
+          }
+        },
+        "depends_on": [
+          "google_service_networking_connection.psa",
+          "google_compute_firewall.deny_egress",
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_sql_database": {
+      "aion": {
+        "project": "${var.project_id}",
+        "name": "aion",
+        "instance": "${google_sql_database_instance.postgres.name}",
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      },
+      "keycloak": {
+        "project": "${var.project_id}",
+        "name": "keycloak",
+        "instance": "${google_sql_database_instance.postgres.name}",
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_artifact_registry_repository": {
+      "images": {
+        "project": "${var.project_id}",
+        "location": "us-central1",
+        "repository_id": "aion-solo-images",
+        "format": "DOCKER",
+        "docker_config": {
+          "immutable_tags": true
+        },
+        "labels": {
+          "profile": "solo-synthetic"
+        },
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_secret_manager_secret": {
+      "runtime_database_url": {
+        "project": "${var.project_id}",
+        "secret_id": "aion-solo-runtime-database-url",
+        "replication": {
+          "user_managed": {
+            "replicas": {
+              "location": "us-central1"
+            }
+          }
+        },
+        "labels": {
+          "profile": "solo-synthetic"
+        },
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      },
+      "runtime_db_ca": {
+        "project": "${var.project_id}",
+        "secret_id": "aion-solo-runtime-db-ca",
+        "replication": {
+          "user_managed": {
+            "replicas": {
+              "location": "us-central1"
+            }
+          }
+        },
+        "labels": {
+          "profile": "solo-synthetic"
+        },
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      },
+      "migration_database_url": {
+        "project": "${var.project_id}",
+        "secret_id": "aion-solo-migration-database-url",
+        "replication": {
+          "user_managed": {
+            "replicas": {
+              "location": "us-central1"
+            }
+          }
+        },
+        "labels": {
+          "profile": "solo-synthetic"
+        },
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      },
+      "migration_db_ca": {
+        "project": "${var.project_id}",
+        "secret_id": "aion-solo-migration-db-ca",
+        "replication": {
+          "user_managed": {
+            "replicas": {
+              "location": "us-central1"
+            }
+          }
+        },
+        "labels": {
+          "profile": "solo-synthetic"
+        },
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      },
+      "keycloak_db_url": {
+        "project": "${var.project_id}",
+        "secret_id": "aion-solo-keycloak-db-url",
+        "replication": {
+          "user_managed": {
+            "replicas": {
+              "location": "us-central1"
+            }
+          }
+        },
+        "labels": {
+          "profile": "solo-synthetic"
+        },
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      },
+      "keycloak_db_password": {
+        "project": "${var.project_id}",
+        "secret_id": "aion-solo-keycloak-db-password",
+        "replication": {
+          "user_managed": {
+            "replicas": {
+              "location": "us-central1"
+            }
+          }
+        },
+        "labels": {
+          "profile": "solo-synthetic"
+        },
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      },
+      "keycloak_db_ca": {
+        "project": "${var.project_id}",
+        "secret_id": "aion-solo-keycloak-db-ca",
+        "replication": {
+          "user_managed": {
+            "replicas": {
+              "location": "us-central1"
+            }
+          }
+        },
+        "labels": {
+          "profile": "solo-synthetic"
+        },
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      },
+      "keycloak_bootstrap_admin": {
+        "project": "${var.project_id}",
+        "secret_id": "aion-solo-keycloak-bootstrap-admin",
+        "replication": {
+          "user_managed": {
+            "replicas": {
+              "location": "us-central1"
+            }
+          }
+        },
+        "labels": {
+          "profile": "solo-synthetic"
+        },
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_secret_manager_secret_iam_member": {
+      "runtime_database_url": {
+        "project": "${var.project_id}",
+        "secret_id": "${google_secret_manager_secret.runtime_database_url.secret_id}",
+        "role": "roles/secretmanager.secretAccessor",
+        "member": "serviceAccount:${google_service_account.runtime.email}",
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      },
+      "runtime_db_ca": {
+        "project": "${var.project_id}",
+        "secret_id": "${google_secret_manager_secret.runtime_db_ca.secret_id}",
+        "role": "roles/secretmanager.secretAccessor",
+        "member": "serviceAccount:${google_service_account.runtime.email}",
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      },
+      "migration_database_url": {
+        "project": "${var.project_id}",
+        "secret_id": "${google_secret_manager_secret.migration_database_url.secret_id}",
+        "role": "roles/secretmanager.secretAccessor",
+        "member": "serviceAccount:${google_service_account.migrator.email}",
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      },
+      "migration_db_ca": {
+        "project": "${var.project_id}",
+        "secret_id": "${google_secret_manager_secret.migration_db_ca.secret_id}",
+        "role": "roles/secretmanager.secretAccessor",
+        "member": "serviceAccount:${google_service_account.migrator.email}",
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      },
+      "keycloak_db_url": {
+        "project": "${var.project_id}",
+        "secret_id": "${google_secret_manager_secret.keycloak_db_url.secret_id}",
+        "role": "roles/secretmanager.secretAccessor",
+        "member": "serviceAccount:${google_service_account.keycloak.email}",
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      },
+      "keycloak_db_password": {
+        "project": "${var.project_id}",
+        "secret_id": "${google_secret_manager_secret.keycloak_db_password.secret_id}",
+        "role": "roles/secretmanager.secretAccessor",
+        "member": "serviceAccount:${google_service_account.keycloak.email}",
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      },
+      "keycloak_db_ca": {
+        "project": "${var.project_id}",
+        "secret_id": "${google_secret_manager_secret.keycloak_db_ca.secret_id}",
+        "role": "roles/secretmanager.secretAccessor",
+        "member": "serviceAccount:${google_service_account.keycloak.email}",
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      },
+      "keycloak_bootstrap_admin": {
+        "project": "${var.project_id}",
+        "secret_id": "${google_secret_manager_secret.keycloak_bootstrap_admin.secret_id}",
+        "role": "roles/secretmanager.secretAccessor",
+        "member": "serviceAccount:${google_service_account.keycloak.email}",
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      }
+    }
+  },
+  "output": {
+    "project_id": {
+      "value": "${var.project_id}",
+      "sensitive": true
+    },
+    "network_id": {
+      "value": "${google_compute_network.solo.id}"
+    },
+    "subnet_id": {
+      "value": "${google_compute_subnetwork.solo.id}"
+    },
+    "private_db_ip": {
+      "value": "${google_sql_database_instance.postgres.private_ip_address}",
+      "sensitive": true
+    }
+  }
+}

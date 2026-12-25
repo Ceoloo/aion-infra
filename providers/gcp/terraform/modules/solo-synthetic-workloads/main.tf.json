@@ -1,0 +1,457 @@
+{
+  "terraform": {
+    "required_version": "= 1.9.8",
+    "required_providers": {
+      "google": {
+        "source": "hashicorp/google",
+        "version": ">= 5.30.0, < 7.0.0"
+      }
+    }
+  },
+  "variable": {
+    "project_id": {
+      "type": "string",
+      "sensitive": true
+    },
+    "subnet_id": {
+      "type": "string",
+      "sensitive": true
+    },
+    "runtime_image": {
+      "type": "string",
+      "validation": {
+        "condition": "${can(regex(\"^us-central1-docker[.]pkg[.]dev/[^/]+/aion-solo-images/[^@]+@sha256:[a-f0-9]{64}$\", var.runtime_image))}",
+        "error_message": "Use an exact private registry image digest."
+      }
+    },
+    "keycloak_image": {
+      "type": "string",
+      "validation": {
+        "condition": "${can(regex(\"^us-central1-docker[.]pkg[.]dev/[^/]+/aion-solo-images/[^@]+@sha256:[a-f0-9]{64}$\", var.keycloak_image))}",
+        "error_message": "Use an exact private registry image digest."
+      }
+    },
+    "runtime_git_sha": {
+      "type": "string",
+      "validation": {
+        "condition": "${can(regex(\"^[a-f0-9]{40}$\", var.runtime_git_sha))}",
+        "error_message": "Use an exact Runtime commit."
+      }
+    },
+    "keycloak_hostname": {
+      "type": "string",
+      "description": "Exact reviewed private HTTPS host; do not enable public IAM."
+    },
+    "keycloak_issuer": {
+      "type": "string",
+      "description": "Exact reviewed HTTPS issuer; actual IAM-authenticated JWKS transport not yet qualified."
+    },
+    "secret_versions": {
+      "type": "map(string)",
+      "sensitive": true,
+      "validation": {
+        "condition": "${alltrue([for v in values(var.secret_versions) : can(regex(\"^[1-9][0-9]*$\", v))])}",
+        "error_message": "Pin numerical versions; never latest."
+      }
+    },
+    "activation_mode": {
+      "type": "string",
+      "default": "review-only",
+      "validation": {
+        "condition": "${var.activation_mode == \"review-only\"}",
+        "error_message": "Workload activation is intentionally unavailable in this candidate."
+      }
+    },
+    "runtime_memory": {
+      "type": "string",
+      "description": "Private reviewed workload size.",
+      "validation": {
+        "condition": "${contains([\"512Mi\",\"1Gi\"], var.runtime_memory)}",
+        "error_message": "Bounded synthetic memory size required."
+      }
+    },
+    "keycloak_memory": {
+      "type": "string",
+      "description": "Private reviewed workload size.",
+      "validation": {
+        "condition": "${contains([\"1Gi\",\"2Gi\"], var.keycloak_memory)}",
+        "error_message": "Bounded synthetic memory size required."
+      }
+    },
+    "migration_timeout_seconds": {
+      "type": "number",
+      "description": "Private reviewed one-shot timeout.",
+      "validation": {
+        "condition": "${var.migration_timeout_seconds >= 60 && var.migration_timeout_seconds <= 600 && floor(var.migration_timeout_seconds) == var.migration_timeout_seconds}",
+        "error_message": "Bounded one-task migration timeout required."
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "no_activation": {
+        "input": "${var.activation_mode}",
+        "lifecycle": {
+          "precondition": {
+            "condition": "${var.activation_mode == \"approved-active\"}",
+            "error_message": "Blocked pending independently verified TLS, IAM-authenticated JWKS, database roles, supported service-wide scaling limits and separately approved activation patch. No tfvar bypass."
+          }
+        }
+      }
+    },
+    "google_cloud_run_v2_service": {
+      "runtime": {
+        "project": "${var.project_id}",
+        "location": "us-central1",
+        "name": "aion-staging-runtime",
+        "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
+        "deletion_protection": false,
+        "scaling": {
+          "min_instance_count": 0
+        },
+        "template": {
+          "service_account": "aion-solo-runtime@${var.project_id}.iam.gserviceaccount.com",
+          "timeout": "60s",
+          "max_instance_request_concurrency": 4,
+          "scaling": {
+            "min_instance_count": 0,
+            "max_instance_count": 1
+          },
+          "vpc_access": {
+            "egress": "ALL_TRAFFIC",
+            "network_interfaces": {
+              "subnetwork": "${var.subnet_id}",
+              "tags": [
+                "aion-solo-runtime"
+              ]
+            }
+          },
+          "containers": {
+            "image": "${var.runtime_image}",
+            "ports": {
+              "container_port": 8080
+            },
+            "env": [
+              {
+                "name": "AION_ENVIRONMENT",
+                "value": "staging"
+              },
+              {
+                "name": "NODE_ENV",
+                "value": "production"
+              },
+              {
+                "name": "GIT_SHA",
+                "value": "${var.runtime_git_sha}"
+              },
+              {
+                "name": "AION_AUTH_PROVIDER",
+                "value": "keycloak"
+              },
+              {
+                "name": "AION_AUTH_MODE",
+                "value": "required"
+              },
+              {
+                "name": "AION_KEYCLOAK_ISSUER",
+                "value": "${var.keycloak_issuer}"
+              },
+              {
+                "name": "AION_KEYCLOAK_AUDIENCE",
+                "value": "aion-runtime"
+              },
+              {
+                "name": "AION_KEYCLOAK_ALLOWED_CLIENTS",
+                "value": "aion-console"
+              },
+              {
+                "name": "DATABASE_SSL",
+                "value": "true"
+              },
+              {
+                "name": "DATABASE_SSL_REJECT_UNAUTHORIZED",
+                "value": "true"
+              },
+              {
+                "name": "GHL_BACKEND",
+                "value": "fake"
+              },
+              {
+                "name": "TWENTY_BACKEND",
+                "value": "fake"
+              },
+              {
+                "name": "HARNESSROUTER_ENABLED",
+                "value": "false"
+              },
+              {
+                "name": "AION_CONNECTOR_GATEWAY_ENABLED",
+                "value": "false"
+              },
+              {
+                "name": "RUN_SMOKE_ON_BOOT",
+                "value": "false"
+              },
+              {
+                "name": "DATABASE_URL",
+                "value_source": {
+                  "secret_key_ref": {
+                    "secret": "aion-solo-runtime-database-url",
+                    "version": "${var.secret_versions[\"runtime-database-url\"]}"
+                  }
+                }
+              },
+              {
+                "name": "DATABASE_SSL_CA",
+                "value_source": {
+                  "secret_key_ref": {
+                    "secret": "aion-solo-runtime-db-ca",
+                    "version": "${var.secret_versions[\"runtime-db-ca\"]}"
+                  }
+                }
+              }
+            ],
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "${var.runtime_memory}"
+              },
+              "cpu_idle": true,
+              "startup_cpu_boost": false
+            },
+            "startup_probe": {
+              "http_get": {
+                "path": "/health/ready",
+                "port": 8080
+              },
+              "period_seconds": 5,
+              "timeout_seconds": 3,
+              "failure_threshold": 6
+            }
+          }
+        },
+        "depends_on": [
+          "terraform_data.no_activation"
+        ]
+      },
+      "keycloak": {
+        "project": "${var.project_id}",
+        "location": "us-central1",
+        "name": "aion-solo-keycloak",
+        "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
+        "deletion_protection": false,
+        "scaling": {
+          "min_instance_count": 0
+        },
+        "template": {
+          "service_account": "aion-solo-keycloak@${var.project_id}.iam.gserviceaccount.com",
+          "timeout": "60s",
+          "max_instance_request_concurrency": 4,
+          "scaling": {
+            "min_instance_count": 0,
+            "max_instance_count": 1
+          },
+          "vpc_access": {
+            "egress": "ALL_TRAFFIC",
+            "network_interfaces": {
+              "subnetwork": "${var.subnet_id}",
+              "tags": [
+                "aion-solo-keycloak"
+              ]
+            }
+          },
+          "volumes": {
+            "name": "postgres-ca",
+            "secret": {
+              "secret": "aion-solo-keycloak-db-ca",
+              "items": {
+                "version": "${var.secret_versions[\"keycloak-db-ca\"]}",
+                "path": "server-ca.pem"
+              }
+            }
+          },
+          "containers": {
+            "image": "${var.keycloak_image}",
+            "args": [
+              "start"
+            ],
+            "ports": {
+              "container_port": 8080
+            },
+            "env": [
+              {
+                "name": "KC_HOSTNAME",
+                "value": "${var.keycloak_hostname}"
+              },
+              {
+                "name": "KC_HOSTNAME_STRICT",
+                "value": "true"
+              },
+              {
+                "name": "KC_HTTP_ENABLED",
+                "value": "true"
+              },
+              {
+                "name": "KC_PROXY_HEADERS",
+                "value": "xforwarded"
+              },
+              {
+                "name": "KC_DB",
+                "value": "postgres"
+              },
+              {
+                "name": "KC_DB_USERNAME",
+                "value": "aion_keycloak"
+              },
+              {
+                "name": "KC_BOOTSTRAP_ADMIN_USERNAME",
+                "value": "solo-fixture-admin"
+              },
+              {
+                "name": "KC_DB_URL",
+                "value_source": {
+                  "secret_key_ref": {
+                    "secret": "aion-solo-keycloak-db-url",
+                    "version": "${var.secret_versions[\"keycloak-db-url\"]}"
+                  }
+                }
+              },
+              {
+                "name": "KC_DB_PASSWORD",
+                "value_source": {
+                  "secret_key_ref": {
+                    "secret": "aion-solo-keycloak-db-password",
+                    "version": "${var.secret_versions[\"keycloak-db-password\"]}"
+                  }
+                }
+              },
+              {
+                "name": "KC_BOOTSTRAP_ADMIN_PASSWORD",
+                "value_source": {
+                  "secret_key_ref": {
+                    "secret": "aion-solo-keycloak-bootstrap-admin",
+                    "version": "${var.secret_versions[\"keycloak-bootstrap-admin\"]}"
+                  }
+                }
+              }
+            ],
+            "volume_mounts": {
+              "name": "postgres-ca",
+              "mount_path": "/var/run/aion/ca"
+            },
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "${var.keycloak_memory}"
+              },
+              "cpu_idle": true,
+              "startup_cpu_boost": false
+            },
+            "startup_probe": {
+              "tcp_socket": {
+                "port": 8080
+              },
+              "period_seconds": 10,
+              "timeout_seconds": 3,
+              "failure_threshold": 12
+            }
+          }
+        },
+        "depends_on": [
+          "terraform_data.no_activation"
+        ]
+      }
+    },
+    "google_cloud_run_v2_service_iam_member": {
+      "keycloak_runtime_invoker": {
+        "project": "${var.project_id}",
+        "location": "us-central1",
+        "name": "${google_cloud_run_v2_service.keycloak.name}",
+        "role": "roles/run.invoker",
+        "member": "serviceAccount:aion-solo-runtime@${var.project_id}.iam.gserviceaccount.com"
+      }
+    },
+    "google_cloud_run_v2_job": {
+      "migrate": {
+        "project": "${var.project_id}",
+        "location": "us-central1",
+        "name": "aion-staging-migrate",
+        "deletion_protection": false,
+        "template": {
+          "task_count": 1,
+          "parallelism": 1,
+          "template": {
+            "service_account": "aion-solo-migrator@${var.project_id}.iam.gserviceaccount.com",
+            "max_retries": 0,
+            "timeout": "${var.migration_timeout_seconds}s",
+            "vpc_access": {
+              "egress": "ALL_TRAFFIC",
+              "network_interfaces": {
+                "subnetwork": "${var.subnet_id}",
+                "tags": [
+                  "aion-solo-migrator"
+                ]
+              }
+            },
+            "containers": {
+              "image": "${var.runtime_image}",
+              "command": [
+                "node",
+                "dist/migrate.js"
+              ],
+              "env": [
+                {
+                  "name": "AION_ENVIRONMENT",
+                  "value": "staging"
+                },
+                {
+                  "name": "NODE_ENV",
+                  "value": "production"
+                },
+                {
+                  "name": "GIT_SHA",
+                  "value": "${var.runtime_git_sha}"
+                },
+                {
+                  "name": "DATABASE_SSL",
+                  "value": "true"
+                },
+                {
+                  "name": "DATABASE_SSL_REJECT_UNAUTHORIZED",
+                  "value": "true"
+                },
+                {
+                  "name": "MIGRATION_DATABASE_URL",
+                  "value_source": {
+                    "secret_key_ref": {
+                      "secret": "aion-solo-migration-database-url",
+                      "version": "${var.secret_versions[\"migration-database-url\"]}"
+                    }
+                  }
+                },
+                {
+                  "name": "DATABASE_SSL_CA",
+                  "value_source": {
+                    "secret_key_ref": {
+                      "secret": "aion-solo-migration-db-ca",
+                      "version": "${var.secret_versions[\"migration-db-ca\"]}"
+                    }
+                  }
+                }
+              ],
+              "resources": {
+                "limits": {
+                  "cpu": "1",
+                  "memory": "512Mi"
+                }
+              }
+            }
+          }
+        },
+        "depends_on": [
+          "terraform_data.no_activation"
+        ]
+      }
+    }
+  }
+}
