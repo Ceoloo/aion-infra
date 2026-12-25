@@ -15,6 +15,16 @@ permissions:
   pull-requests: write
 
 jobs:
+  solo-qualification-fixtures:
+    name: solo qualification and prior-plan guards (offline fixtures only)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/test_reviewed_staging_release.py
+      - run: python3 scripts/test_solo_staging_qualification.py
+
   terraform:
     name: terraform fmt · validate
     runs-on: ubuntu-latest
