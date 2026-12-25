@@ -15,6 +15,16 @@ permissions:
   pull-requests: write
 
 jobs:
+  reviewed-staging-guard:
+    name: reviewed staging guard (offline fixtures only)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/test_reviewed_staging_release.py
+      - run: bash -n scripts/observe-reviewed-staging.sh
+
   terraform:
     name: terraform fmt · validate
     runs-on: ubuntu-latest

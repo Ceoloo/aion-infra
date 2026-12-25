@@ -13,12 +13,10 @@ name: deploy
 # an IMMUTABLE runtime commit SHA (never a bare :latest), so rollback is
 # deterministic and "which runtime is this?" has one answer.
 #
-# READINESS GATE: the GCP jobs only run once the WIF + CI service-account vars
-# exist. Until GCP is configured they stay dormant (no noisy Google-auth
-# failures); setting the vars reactivates them with no further change.
+# Staging also requires explicitly enabled reviewed releases, exact input
+# matches, a protected GitHub Environment and a private human-reviewed packet.
+# Neither setting WIF variables nor a ticket authorizes a staging release.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       target:
@@ -27,12 +25,28 @@ on:
         options: [staging, production]
         default: staging
       runtime_image:
-        description: Immutable aion-runtime SHA image; mandatory for staging
+        description: 'Staging requires exact repo@sha256:digest; production input unchanged'
         default: ''
       change_ticket:
         description: Staging change ticket (e.g. AIO-121); this is not approval
         type: string
         required: false
+
+      runtime_git_sha:
+        description: Staging candidate full Runtime commit SHA (separate from image digest)
+        default: ''
+      prior_runtime_image:
+        description: Staging current and reviewed rollback image repo@sha256:digest
+        default: ''
+      prior_runtime_git_sha:
+        description: Staging current and reviewed rollback full Runtime commit SHA
+        default: ''
+      plan_sha256:
+        description: SHA256 of the reviewed private saved Terraform release plan
+        default: ''
+      reviewed_packet_sha256:
+        description: SHA256 of the private human-reviewed staging qualification packet
+        default: ''
 
 permissions:
   contents: read
@@ -51,6 +65,8 @@ jobs:
   # default is the aion-runtime main HEAD commit SHA (its CI publishes
   # ghcr.io/ceoloo/aion-runtime:<sha> for every main push). Never :latest.
   resolve:
+    # Preserve production's existing resolution. Staging never falls back to a tag.
+    if: github.event.inputs.target == 'production'
     name: resolve immutable runtime image
     runs-on: ubuntu-latest
     outputs:
@@ -69,59 +85,129 @@ jobs:
             echo "image=ghcr.io/ceoloo/aion-runtime:${SHA}" >> "$GITHUB_OUTPUT"
           fi
 
-  # ── Staging: EXPLICIT dispatch from main + change ticket + immutable pin ────
-  # A GitHub staging Environment with independent required reviewers must
-  # exist. This workflow cannot itself certify that GitHub protection is set.
+  # Staging release only: already provisioned isolated target, exact prior and
+  # candidate digest/SHA, protected reviewer, reviewed no-change saved plan and
+  # private approval packet. New infrastructure or Keycloak config needs a
+  # separately approved plan. No automatic staging path or default image.
   staging:
-    name: deploy staging (human-review required)
-    needs: resolve
+    name: deploy staging (reviewed exact release)
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
-      github.event.inputs.target == 'staging' &&
-      github.event.inputs.runtime_image != '' &&
-      vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' &&
-      vars.GCP_CI_SERVICE_ACCOUNT_STAGING != ''
+      github.event.inputs.target == 'staging'
     runs-on: ubuntu-latest
     environment: staging
+    env:
+      STAGE_ENABLED: ${{ vars.GCP_STAGING_REVIEWED_RELEASES_ENABLED }}
+      STAGE_CANDIDATE_IMAGE: ${{ github.event.inputs.runtime_image }}
+      STAGE_CANDIDATE_SHA: ${{ github.event.inputs.runtime_git_sha }}
+      STAGE_PRIOR_IMAGE: ${{ github.event.inputs.prior_runtime_image }}
+      STAGE_PRIOR_SHA: ${{ github.event.inputs.prior_runtime_git_sha }}
+      STAGE_CHANGE: ${{ github.event.inputs.change_ticket }}
+      STAGE_PROJECT: ${{ secrets.GCP_REVIEWED_STAGING_PROJECT_ID }}
+      STAGE_PLAN_SHA: ${{ github.event.inputs.plan_sha256 }}
+      STAGE_PACKET_SHA: ${{ github.event.inputs.reviewed_packet_sha256 }}
+      STAGE_PRODUCTION_PROJECT: ${{ secrets.GCP_REVIEWED_STAGING_DENIED_PRODUCTION_PROJECT_ID }}
+      STAGE_STATE_BUCKET: ${{ secrets.GCP_REVIEWED_STAGING_STATE_BUCKET }}
+      STAGE_REVIEW_BUCKET: ${{ secrets.GCP_REVIEWED_STAGING_PRIVATE_REVIEW_BUCKET }}
+      STAGE_WIF: ${{ secrets.GCP_REVIEWED_STAGING_WIF_PROVIDER }}
+      STAGE_SERVICE_ACCOUNT: ${{ secrets.GCP_REVIEWED_STAGING_SERVICE_ACCOUNT }}
     steps:
       - uses: actions/checkout@v4
-      - name: Refuse unpinned or untracked staging releases
-        env:
-          PINNED: ${{ github.event.inputs.runtime_image }}
-          CHANGE: ${{ github.event.inputs.change_ticket }}
-        run: |
-          set -euo pipefail
-          # Only a known AION Runtime repository and immutable 40-char SHA tag.
-          [[ "$PINNED" =~ ^ghcr\.io/ceoloo/aion-runtime:[0-9a-f]{40}$ ]] || {
-            echo "staging requires ghcr.io/ceoloo/aion-runtime:<40-char-reviewed-sha>" >&2
-            exit 1
-          }
-          [[ "$CHANGE" =~ ^AIO-[0-9]+$ ]] || {
-            echo "staging requires a tracked AION change ticket" >&2
-            exit 1
-          }
-          echo "staging change=$CHANGE image pinned; NOT a human approval"
+        with:
+          persist-credentials: false
+      - name: Refuse missing or mismatched staging gates before cloud auth
+        run: python3 scripts/reviewed-staging-release.py request
 
       - uses: google-github-actions/auth@v2
         with:
-          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ vars.GCP_CI_SERVICE_ACCOUNT_STAGING }}
+          workload_identity_provider: ${{ secrets.GCP_REVIEWED_STAGING_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_REVIEWED_STAGING_SERVICE_ACCOUNT }}
+          project_id: ${{ secrets.GCP_REVIEWED_STAGING_PROJECT_ID }}
       - uses: google-github-actions/setup-gcloud@v2
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: ${{ env.TF_VERSION }}
           terraform_wrapper: false
-      - name: deploy
-        uses: ./.github/actions/gcp-deploy
-        with:
-          environment: staging
-          project_id: ${{ vars.GCP_PROJECT_STAGING }}
-          region: ${{ env.REGION }}
-          state_bucket: ${{ vars.GCP_TFSTATE_BUCKET_STAGING }}
-          app_password: ${{ secrets.STAGING_APP_DB_PASSWORD }}
-          migrator_password: ${{ secrets.STAGING_MIGRATOR_DB_PASSWORD }}
-          image: ${{ needs.resolve.outputs.image }}
+
+      - name: Read private reviewed plan and approval packet, verify exact checksums
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "${RUNNER_TEMP}/aion-staging-review.XXXXXXXX")"
+          store="gs://${STAGE_REVIEW_BUCKET}/aion-staging/${GITHUB_SHA}/${STAGE_CHANGE}"
+          echo "STAGE_PLAN_PATH=$dir/release.tfplan" >> "$GITHUB_ENV"
+          echo "STAGE_PACKET_PATH=$dir/review.json" >> "$GITHUB_ENV"
+          gcloud storage cp --quiet "$store/${STAGE_PLAN_SHA}.tfplan" "$dir/release.tfplan" >/dev/null 2>&1 ||
+            { echo "Cannot retrieve approved private plan" >&2; exit 1; }
+          gcloud storage cp --quiet "$store/${STAGE_PACKET_SHA}.json" "$dir/review.json" >/dev/null 2>&1 ||
+            { echo "Cannot retrieve approved private packet" >&2; exit 1; }
+          printf '%s  %s\n' "$STAGE_PLAN_SHA" "$dir/release.tfplan" | sha256sum --check --status
+          printf '%s  %s\n' "$STAGE_PACKET_SHA" "$dir/review.json" | sha256sum --check --status
+          python3 scripts/reviewed-staging-release.py packet < "$dir/review.json"
+          # Packet data is validated but not a substitute for Environment reviewers.
+          python3 scripts/reviewed-staging-release.py build-time < "$dir/review.json" >> "$GITHUB_ENV"
+
+      - name: Verify the currently serving reviewed prior revision (read only)
+        run: bash scripts/observe-reviewed-staging.sh prior
+
+      - name: Check saved release plan in its reviewed backend (no plan JSON logged)
+        working-directory: providers/gcp/terraform/environments/staging
+        run: |
+          set -euo pipefail
+          terraform init -input=false -backend-config="bucket=${STAGE_STATE_BUCKET}" >/dev/null 2>&1 ||
+            { echo "Cannot initialize approved staged backend" >&2; exit 1; }
+          terraform show -json "$STAGE_PLAN_PATH" 2>/dev/null |
+            python3 "${GITHUB_WORKSPACE}/scripts/reviewed-staging-release.py" plan
+
+      - name: Apply only the reviewed, checksum-verified no-change plan
+        working-directory: providers/gcp/terraform/environments/staging
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' "$STAGE_PLAN_SHA" "$STAGE_PLAN_PATH" | sha256sum --check --status
+          printf '%s  %s\n' "$STAGE_PACKET_SHA" "$STAGE_PACKET_PATH" | sha256sum --check --status
+          python3 "${GITHUB_WORKSPACE}/scripts/reviewed-staging-release.py" packet < "$STAGE_PACKET_PATH"
+          terraform apply -input=false "$STAGE_PLAN_PATH" >/dev/null 2>&1 ||
+            { echo "Saved plan apply failed (including stale plan or changed state)" >&2; exit 1; }
+
+      - name: Recheck prior live revision before schema migration
+        run: bash scripts/observe-reviewed-staging.sh prior
+
+      - name: Migrate with exact candidate digest (halt on failure; no rollback replay)
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' "$STAGE_PACKET_SHA" "$STAGE_PACKET_PATH" | sha256sum --check --status
+          python3 scripts/reviewed-staging-release.py packet < "$STAGE_PACKET_PATH"
+          gcloud run jobs update aion-staging-migrate --project "$STAGE_PROJECT" --region "$REGION" \
+            --image "$STAGE_CANDIDATE_IMAGE" \
+            --update-env-vars="GIT_SHA=$STAGE_CANDIDATE_SHA,BUILD_TIME=$STAGE_BUILD_TIME" --quiet >/dev/null 2>&1 ||
+            { echo "Candidate migration job update failed" >&2; exit 1; }
+          gcloud run jobs execute aion-staging-migrate --project "$STAGE_PROJECT" --region "$REGION" --wait --quiet >/dev/null 2>&1 ||
+            { echo "Candidate migration/grants failed; do not roll or automatically revert" >&2; exit 1; }
+
+      - name: Roll service to exact candidate digest and commit
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' "$STAGE_PACKET_SHA" "$STAGE_PACKET_PATH" | sha256sum --check --status
+          python3 scripts/reviewed-staging-release.py packet < "$STAGE_PACKET_PATH"
+          gcloud run services update aion-staging-runtime --project "$STAGE_PROJECT" --region "$REGION" \
+            --image "$STAGE_CANDIDATE_IMAGE" \
+            --update-env-vars="GIT_SHA=$STAGE_CANDIDATE_SHA,BUILD_TIME=$STAGE_BUILD_TIME" --quiet >/dev/null 2>&1 ||
+            { echo "Candidate service rollout failed; manual reconciliation required" >&2; exit 1; }
+
+      - name: Verify candidate serving revision digest, full traffic and readiness
+        run: bash scripts/observe-reviewed-staging.sh candidate
+
+      # Plan files can contain credentials. They are never logged or uploaded,
+      # stored only in the runner's private temporary directory, and removed.
+      - name: Remove private plan material
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ "${STAGE_PLAN_PATH:-}" == "${RUNNER_TEMP}"/aion-staging-review.*/release.tfplan ]]; then
+            rm -f -- "$STAGE_PLAN_PATH" "${STAGE_PACKET_PATH}"
+            rmdir -- "$(dirname "$STAGE_PLAN_PATH")" || true
+          fi
 
   # ── Production: manual, human-gated, main only — ONLY when GCP is configured ─
   production:

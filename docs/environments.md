@@ -22,8 +22,7 @@ placeholders. Nothing here touches a managed service.
 A complete, separately-credentialed cloud stack — useful, not ceremonial. It
 runs real migrations, a real image deploy, health + smoke tests, and DB
 connectivity against a **smaller, zonal** Cloud SQL instance. A proposed identity-security release hardening requires manual,
-reviewer-gated staging dispatch with an immutable image SHA; do not promote a
-CI pass to deployment authorization.
+reviewer-gated staging dispatch with separate immutable candidate/prior image digests and full SHAs, and reviewed private no-change plan/packet. Provisioning/Keycloak topology and real egress controls require separate approval. See [reviewed staging release](reviewed-staging-release.md); do not promote CI to deployment authorization.
 
 ### production
 The same architecture as staging, differing only where safety requires it:
