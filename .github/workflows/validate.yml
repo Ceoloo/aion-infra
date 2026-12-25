@@ -15,6 +15,15 @@ permissions:
   pull-requests: write
 
 jobs:
+  rollback-policy:
+    name: VPS rollback policy (offline fixtures)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 providers/vps/tests/test_rollback_policy.py
+
   terraform:
     name: terraform fmt · validate
     runs-on: ubuntu-latest
