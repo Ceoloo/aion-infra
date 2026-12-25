@@ -203,11 +203,13 @@ Wire the Runtime to it via `AION_TRAEFIK_NETWORK` / `AION_TRAEFIK_NETWORK_EXTERN
   rolled; the previous container keeps serving.
 - **Compatibility-gated rollback:** migrations are forward-only. If the new
   container fails readiness or smoke, `deploy.sh` restores the previous image
-  only when both `AION_ROLLBACK_COMPATIBLE_IMAGE` and
-  `AION_ROLLBACK_COMPATIBLE_GIT_SHA` exactly match the captured serving image
-  and commit. Leave both unset until that image has been reviewed against the
-  post-migration schema, ideally by running it against an isolated database
-  copy. If they do not match, the script leaves the candidate state in place,
+  only for the exact tested transition: `AION_ROLLBACK_COMPATIBLE_IMAGE` and
+  `AION_ROLLBACK_COMPATIBLE_GIT_SHA` must identify the previously serving image
+  and full commit, and `AION_ROLLBACK_TESTED_CANDIDATE_IMAGE` must identify the
+  candidate digest whose migrations ran. Leave all three fields unset until
+  this transition is qualified using an isolated copy of the schema. A prior
+  qualification does not carry over to a different candidate image. Missing or
+  mismatched values leave the candidate state in place; the script
   exits non-zero, and requires manual intervention; it does not claim that
   restoring an old container reverses schema changes.
 - **Keep the previous image:** any `docker image prune -a` / `--filter until=…`
