@@ -23,6 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/test_reviewed_staging_release.py
+      - run: python3 scripts/test_solo_staging_qualification.py
       - run: bash -n scripts/observe-reviewed-staging.sh
 
   terraform:

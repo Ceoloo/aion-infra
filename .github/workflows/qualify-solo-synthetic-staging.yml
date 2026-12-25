@@ -1,0 +1,185 @@
+name: Qualify solo synthetic staging (read-only)
+
+# Deliberately NO deployment commands. Existing deploy-gcp/deploy-vps and
+# protected staging/production Environment rules remain authoritative.
+on:
+  workflow_dispatch:
+    inputs:
+      runtime_image:
+        description: Candidate Runtime repo@sha256:digest
+        required: true
+      runtime_git_sha:
+        description: Full candidate Runtime commit SHA
+        required: true
+      prior_runtime_image:
+        description: Observed trusted solo staging prior repo@sha256:digest
+        required: true
+      prior_runtime_git_sha:
+        description: Observed prior full Runtime commit SHA
+        required: true
+      change_ticket:
+        description: Tracked solo qualification ticket (not authorization)
+        required: true
+      plan_sha256:
+        description: Reviewed private prior/no-change saved plan checksum
+        required: true
+      reviewed_packet_sha256:
+        description: Reviewed private solo qualification packet checksum
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  REGION: us-central1
+  TF_VERSION: 1.9.8
+
+jobs:
+  qualify:
+    name: Founder-approved solo synthetic metadata preflight (never deploy)
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: solo-staging-synthetic
+    timeout-minutes: 15
+    concurrency:
+      group: qualify-solo-staging
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      id-token: write # only after founder approval; dedicated read-only cloud identity
+    env:
+      # All target/account/window/budget details are protected Environment references.
+      STAGE_ENABLED: ${{ vars.GCP_SOLO_STAGING_PREFLIGHT_ENABLED }}
+      STAGE_CANDIDATE_IMAGE: ${{ inputs.runtime_image }}
+      STAGE_CANDIDATE_SHA: ${{ inputs.runtime_git_sha }}
+      STAGE_PRIOR_IMAGE: ${{ inputs.prior_runtime_image }}
+      STAGE_PRIOR_SHA: ${{ inputs.prior_runtime_git_sha }}
+      STAGE_CHANGE: ${{ inputs.change_ticket }}
+      STAGE_PLAN_SHA: ${{ inputs.plan_sha256 }}
+      STAGE_PACKET_SHA: ${{ inputs.reviewed_packet_sha256 }}
+      STAGE_PROJECT: ${{ secrets.GCP_SOLO_STAGING_PROJECT_ID }}
+      STAGE_STATE_BUCKET: ${{ secrets.GCP_SOLO_STAGING_STATE_BUCKET }}
+      STAGE_REVIEW_BUCKET: ${{ secrets.GCP_SOLO_STAGING_PRIVATE_REVIEW_BUCKET }}
+      STAGE_WIF: ${{ secrets.GCP_SOLO_STAGING_WIF_PROVIDER }}
+      STAGE_SERVICE_ACCOUNT: ${{ secrets.GCP_SOLO_STAGING_READ_ONLY_SERVICE_ACCOUNT }}
+      SOLO_EXCLUDED_TARGETS_JSON: ${{ secrets.GCP_SOLO_STAGING_EXCLUDED_TARGETS_JSON }}
+      SOLO_WINDOW_START_UTC: ${{ secrets.GCP_SOLO_STAGING_WINDOW_START_UTC }}
+      SOLO_WINDOW_END_UTC: ${{ secrets.GCP_SOLO_STAGING_WINDOW_END_UTC }}
+      SOLO_COST_CAP_USD: ${{ secrets.GCP_SOLO_STAGING_COST_CAP_USD }}
+      SOLO_FOUNDER_ID: ${{ secrets.SOLO_FOUNDER_GITHUB_ID }}
+      SOLO_FOUNDER_LOGIN: ${{ secrets.SOLO_FOUNDER_GITHUB_LOGIN }}
+      SOLO_ENVIRONMENT_ID: ${{ secrets.SOLO_STAGING_GITHUB_ENVIRONMENT_ID }}
+      SOLO_POLICY_DOCS_COMMIT: ${{ vars.SOLO_ACCEPTED_POLICY_DOCS_COMMIT }}
+      SOLO_REF_PROTECTED: ${{ github.ref_protected }}
+      SOLO_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # verified v4 ref
+        with:
+          persist-credentials: false
+      - name: Verify exact founder inputs and actual GitHub solo Environment review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || exit 1
+          SOLO_INFRA_TREE_SHA="$(git rev-parse HEAD^{tree})"
+          export SOLO_INFRA_TREE_SHA
+          echo "SOLO_INFRA_TREE_SHA=$SOLO_INFRA_TREE_SHA" >> "$GITHUB_ENV"
+          python3 scripts/solo-staging-qualification.py request
+          # GET only, with actions:read. No approvals API write or fallback.
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" 2>/dev/null |
+            python3 scripts/solo-staging-qualification.py approval
+          # Explicitly require accepted policy still on Docs main, unchanged
+          # from reviewed commit. A proposed ADR or stale copy is insufficient.
+          gh api --method GET "repos/Ceoloo/aion-docs/compare/$SOLO_POLICY_DOCS_COMMIT...main" 2>/dev/null |
+            python3 scripts/solo-staging-qualification.py adr-ancestry
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/aion-solo-policy.XXXXXXXX")"
+          trap 'rm -f -- "$dir/pinned" "$dir/current"; rmdir -- "$dir"' EXIT
+          path="repos/Ceoloo/aion-docs/contents/adr/ADR-022-solo-founder-governance.md"
+          gh api --method GET -H "Accept: application/vnd.github.raw+json" "$path?ref=$SOLO_POLICY_DOCS_COMMIT" > "$dir/pinned" 2>/dev/null
+          gh api --method GET -H "Accept: application/vnd.github.raw+json" "$path?ref=main" > "$dir/current" 2>/dev/null
+          cmp --silent "$dir/pinned" "$dir/current" || { echo "Solo policy changed; review again" >&2; exit 1; }
+          python3 scripts/solo-staging-qualification.py adr < "$dir/pinned"
+      # No authentication until all founder/profile/policy checks passed.
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # verified v2 ref
+        with:
+          workload_identity_provider: ${{ secrets.GCP_SOLO_STAGING_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SOLO_STAGING_READ_ONLY_SERVICE_ACCOUNT }}
+          project_id: ${{ secrets.GCP_SOLO_STAGING_PROJECT_ID }}
+      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # verified v2 ref
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # verified v3 ref
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - name: Verify private reviewed packet, saved plan and two distinct Astra records
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 scripts/solo-staging-qualification.py request >/dev/null
+          dir="$(mktemp -d "$RUNNER_TEMP/aion-solo-review.XXXXXXXX")"
+          echo "SOLO_REVIEW_DIR=$dir" >> "$GITHUB_ENV"
+          store="gs://$STAGE_REVIEW_BUCKET/solo-staging-synthetic/$GITHUB_SHA/$STAGE_CHANGE"
+          gcloud storage cp --quiet "$store/$STAGE_PACKET_SHA.json" "$dir/packet.json" >/dev/null 2>&1 ||
+            { echo "Cannot read approved private packet" >&2; exit 1; }
+          gcloud storage cp --quiet "$store/$STAGE_PLAN_SHA.tfplan" "$dir/plan.tfplan" >/dev/null 2>&1 ||
+            { echo "Cannot read approved private plan" >&2; exit 1; }
+          printf '%s  %s\n' "$STAGE_PACKET_SHA" "$dir/packet.json" | sha256sum --check --status
+          printf '%s  %s\n' "$STAGE_PLAN_SHA" "$dir/plan.tfplan" | sha256sum --check --status
+          # Output only validated hex hashes; never packet or plan contents.
+          python3 scripts/solo-staging-qualification.py packet < "$dir/packet.json" > "$dir/hash.env"
+          mapfile -t hashes < "$dir/hash.env"
+          [[ "${#hashes[@]}" == 2 ]] || { echo "Missing checked agent hashes" >&2; exit 1; }
+          [[ "${hashes[0]}" =~ ^SOLO_TECH_REVIEW_SHA=[a-f0-9]{64}$ && "${hashes[1]}" =~ ^SOLO_SECURITY_REVIEW_SHA=[a-f0-9]{64}$ ]] || exit 1
+          SOLO_TECH_REVIEW_SHA="${hashes[0]#*=}"
+          SOLO_SECURITY_REVIEW_SHA="${hashes[1]#*=}"
+          gcloud storage cp --quiet "$store/$SOLO_TECH_REVIEW_SHA.json" "$dir/technical.json" >/dev/null 2>&1 ||
+            { echo "Cannot read approved technical record" >&2; exit 1; }
+          gcloud storage cp --quiet "$store/$SOLO_SECURITY_REVIEW_SHA.json" "$dir/security.json" >/dev/null 2>&1 ||
+            { echo "Cannot read approved security record" >&2; exit 1; }
+          python3 scripts/solo-staging-qualification.py reviews "$dir/packet.json" "$dir/technical.json" "$dir/security.json"
+      - name: Verify actual reviewed dependency and Runtime source trees (read only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/solo-staging-qualification.py source-refs < "$SOLO_REVIEW_DIR/packet.json" > "$SOLO_REVIEW_DIR/refs"
+          while read -r repo commit tree_sha; do
+            gh api --method GET "repos/Ceoloo/$repo/git/commits/$commit" 2>/dev/null |
+              python3 scripts/solo-staging-qualification.py tree "$commit" "$tree_sha"
+          done < "$SOLO_REVIEW_DIR/refs"
+          echo "Exact reviewed source commit/tree metadata verified."
+      - name: Parse exact reviewed no-change prior staging plan (no remote backend or apply)
+        working-directory: providers/gcp/terraform/environments/staging
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/scripts/solo-staging-qualification.py" request >/dev/null
+          # Install locked provider plugins only; no state lock/backend interaction.
+          terraform init -backend=false -input=false -lockfile=readonly >/dev/null 2>&1 ||
+            { echo "Could not initialize local locked provider schemas" >&2; exit 1; }
+          printf '%s  %s\n' "$STAGE_PLAN_SHA" "$SOLO_REVIEW_DIR/plan.tfplan" | sha256sum --check --status
+          terraform show -json "$SOLO_REVIEW_DIR/plan.tfplan" 2>/dev/null |
+            python3 "$GITHUB_WORKSPACE/scripts/solo-staging-qualification.py" plan
+      - name: Verify existing prior solo staging Cloud Run revision metadata (GET only)
+        run: |
+          set -euo pipefail
+          python3 scripts/solo-staging-qualification.py request >/dev/null
+          dir="$SOLO_REVIEW_DIR"
+          # The provider-neutral staging stack uses these names inside its
+          # separately approved solo-only GCP project; never the protected project.
+          gcloud run services describe aion-staging-runtime --project "$STAGE_PROJECT" --region "$REGION" --format=json > "$dir/service.json" 2>/dev/null ||
+            { echo "No verified trusted prior solo staging service" >&2; exit 1; }
+          rev="$(python3 scripts/solo-staging-qualification.py service < "$dir/service.json")"
+          gcloud run revisions describe "$rev" --project "$STAGE_PROJECT" --region "$REGION" --format=json > "$dir/revision.json" 2>/dev/null ||
+            { echo "No verified prior solo staging revision" >&2; exit 1; }
+          python3 scripts/solo-staging-qualification.py revision "$rev" < "$dir/revision.json"
+          echo "Read-only qualification metadata checks passed; no endpoint invoked, no release authorized, no deploy or mutation performed."
+      - name: Delete local private review material
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ "${SOLO_REVIEW_DIR:-}" == "$RUNNER_TEMP"/aion-solo-review.* ]]; then
+            rm -f -- "$SOLO_REVIEW_DIR"/{packet.json,plan.tfplan,hash.env,technical.json,security.json,refs,service.json,revision.json}
+            rmdir -- "$SOLO_REVIEW_DIR" || true
+          fi
