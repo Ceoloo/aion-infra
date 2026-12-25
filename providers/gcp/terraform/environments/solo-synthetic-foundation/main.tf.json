@@ -1,0 +1,401 @@
+{
+  "terraform": {
+    "required_version": "= 1.9.8",
+    "required_providers": {
+      "google": {
+        "source": "hashicorp/google",
+        "version": ">= 5.30.0, < 7.0.0"
+      }
+    }
+  },
+  "provider": {
+    "google": {
+      "project": "${var.project_id}",
+      "region": "us-central1",
+      "billing_project": "${var.project_id}",
+      "user_project_override": true
+    }
+  },
+  "variable": {
+    "project_id": {
+      "type": "string",
+      "sensitive": true,
+      "validation": {
+        "condition": "${can(regex(\"^aion-solo-[a-z0-9-]{4,20}$\", var.project_id))}",
+        "error_message": "Use a dedicated solo project."
+      }
+    },
+    "project_number": {
+      "type": "string",
+      "sensitive": true,
+      "validation": {
+        "condition": "${can(regex(\"^[0-9]{6,20}$\", var.project_number))}",
+        "error_message": "Verified numeric project number required."
+      }
+    },
+    "billing_account_id": {
+      "type": "string",
+      "sensitive": true,
+      "validation": {
+        "condition": "${can(regex(\"^[0-9A-Fa-f]{6}-[0-9A-Fa-f]{6}-[0-9A-Fa-f]{6}$\", var.billing_account_id))}",
+        "error_message": "Verified billing account ID required."
+      }
+    },
+    "owner_notification_email": {
+      "type": "string",
+      "sensitive": true,
+      "validation": {
+        "condition": "${can(regex(\"^[^@ ]+@[^@ ]+[.][^@ ]+$\", var.owner_notification_email))}",
+        "error_message": "Owner-approved budget notification email required."
+      }
+    },
+    "repo_id": {
+      "type": "string",
+      "sensitive": false,
+      "validation": {
+        "condition": "${can(regex(\"^[0-9]+$\", var.repo_id))}",
+        "error_message": "Immutable verified GitHub repository ID required."
+      }
+    },
+    "repo_owner_id": {
+      "type": "string",
+      "sensitive": false,
+      "validation": {
+        "condition": "${can(regex(\"^[0-9]+$\", var.repo_owner_id))}",
+        "error_message": "Immutable verified GitHub repository owner ID required."
+      }
+    },
+    "founder_id": {
+      "type": "string",
+      "sensitive": false,
+      "validation": {
+        "condition": "${can(regex(\"^[0-9]+$\", var.founder_id))}",
+        "error_message": "Verified founder GitHub user ID required."
+      }
+    },
+    "review_packet_sha256": {
+      "type": "string",
+      "sensitive": false,
+      "validation": {
+        "condition": "${can(regex(\"^[a-f0-9]{64}$\", var.review_packet_sha256))}",
+        "error_message": "Private review packet SHA-256 required; a hash alone is not approval."
+      }
+    },
+    "policy_commit": {
+      "type": "string",
+      "sensitive": false,
+      "validation": {
+        "condition": "${can(regex(\"^[a-f0-9]{40}$\", var.policy_commit))}",
+        "error_message": "Exact accepted policy Docs commit required."
+      }
+    },
+    "budget_target_usd": {
+      "type": "string",
+      "sensitive": true,
+      "description": "Exact whole-dollar target from private founder-approved packet; not a cap.",
+      "validation": {
+        "condition": "${can(regex(\"^[1-9][0-9]{0,3}$\", var.budget_target_usd))}",
+        "error_message": "Positive whole-dollar target required from private packet."
+      }
+    }
+  },
+  "locals": {
+    "apis": [
+      "artifactregistry.googleapis.com",
+      "billingbudgets.googleapis.com",
+      "compute.googleapis.com",
+      "iam.googleapis.com",
+      "iamcredentials.googleapis.com",
+      "logging.googleapis.com",
+      "monitoring.googleapis.com",
+      "run.googleapis.com",
+      "secretmanager.googleapis.com",
+      "servicenetworking.googleapis.com",
+      "sqladmin.googleapis.com",
+      "storage.googleapis.com",
+      "sts.googleapis.com"
+    ]
+  },
+  "data": {
+    "google_project": {
+      "target": {
+        "project_id": "${var.project_id}"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "target_guard": {
+        "input": {
+          "project_id": "${var.project_id}",
+          "expected_project_number": "${var.project_number}",
+          "review_packet_sha256": "${var.review_packet_sha256}",
+          "policy_commit": "${var.policy_commit}"
+        },
+        "lifecycle": {
+          "precondition": {
+            "condition": "${tostring(data.google_project.target.number) == var.project_number}",
+            "error_message": "Verified project number does not match target."
+          }
+        }
+      }
+    },
+    "google_project_service": {
+      "services": {
+        "for_each": "${toset(local.apis)}",
+        "project": "${var.project_id}",
+        "service": "${each.value}",
+        "disable_on_destroy": false,
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_monitoring_notification_channel": {
+      "owner_budget": {
+        "project": "${var.project_id}",
+        "display_name": "AION solo budget owner",
+        "type": "email",
+        "labels": {
+          "email_address": "${var.owner_notification_email}"
+        },
+        "depends_on": [
+          "google_project_service.services",
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_billing_budget": {
+      "solo_target": {
+        "billing_account": "${var.billing_account_id}",
+        "display_name": "AION isolated synthetic staging cost target",
+        "budget_filter": {
+          "projects": [
+            "projects/${var.project_number}"
+          ],
+          "credit_types_treatment": "EXCLUDE_ALL_CREDITS"
+        },
+        "amount": {
+          "specified_amount": {
+            "currency_code": "USD",
+            "units": "${var.budget_target_usd}"
+          }
+        },
+        "threshold_rules": [
+          {
+            "threshold_percent": 0.5
+          },
+          {
+            "threshold_percent": 0.8
+          },
+          {
+            "threshold_percent": 1
+          }
+        ],
+        "all_updates_rule": {
+          "monitoring_notification_channels": [
+            "${google_monitoring_notification_channel.owner_budget.name}"
+          ],
+          "disable_default_iam_recipients": true
+        },
+        "depends_on": [
+          "google_project_service.services",
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_storage_bucket": {
+      "state": {
+        "project": "${var.project_id}",
+        "name": "${var.project_id}-tfstate",
+        "location": "us-central1",
+        "uniform_bucket_level_access": true,
+        "public_access_prevention": "enforced",
+        "force_destroy": false,
+        "versioning": {
+          "enabled": true
+        },
+        "soft_delete_policy": {
+          "retention_duration_seconds": 0
+        },
+        "lifecycle_rule": {
+          "condition": {
+            "num_newer_versions": 3,
+            "days_since_noncurrent_time": 1
+          },
+          "action": {
+            "type": "Delete"
+          }
+        },
+        "labels": {
+          "profile": "solo-synthetic",
+          "managed_by": "terraform"
+        },
+        "depends_on": [
+          "google_project_service.services",
+          "terraform_data.target_guard"
+        ]
+      },
+      "review": {
+        "project": "${var.project_id}",
+        "name": "${var.project_id}-review",
+        "location": "us-central1",
+        "uniform_bucket_level_access": true,
+        "public_access_prevention": "enforced",
+        "force_destroy": false,
+        "versioning": {
+          "enabled": true
+        },
+        "soft_delete_policy": {
+          "retention_duration_seconds": 0
+        },
+        "lifecycle_rule": {
+          "condition": {
+            "num_newer_versions": 3,
+            "days_since_noncurrent_time": 1
+          },
+          "action": {
+            "type": "Delete"
+          }
+        },
+        "labels": {
+          "profile": "solo-synthetic",
+          "managed_by": "terraform"
+        },
+        "depends_on": [
+          "google_project_service.services",
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_service_account": {
+      "preflight": {
+        "project": "${var.project_id}",
+        "account_id": "aion-solo-preflight",
+        "display_name": "AION solo synthetic preflight",
+        "depends_on": [
+          "google_project_service.services",
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_iam_workload_identity_pool": {
+      "preflight": {
+        "project": "${var.project_id}",
+        "workload_identity_pool_id": "aion-solo-preflight",
+        "display_name": "Solo preflight only",
+        "depends_on": [
+          "google_project_service.services",
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_iam_workload_identity_pool_provider": {
+      "preflight": {
+        "project": "${var.project_id}",
+        "workload_identity_pool_id": "${google_iam_workload_identity_pool.preflight.workload_identity_pool_id}",
+        "workload_identity_pool_provider_id": "github",
+        "display_name": "Protected solo qualification",
+        "attribute_mapping": {
+          "google.subject": "assertion.sub",
+          "attribute.repository_id": "assertion.repository_id"
+        },
+        "attribute_condition": "assertion.repository_owner_id == '${var.repo_owner_id}' && assertion.repository_id == '${var.repo_id}' && assertion.repository == 'Ceoloo/aion-infra' && assertion.ref == 'refs/heads/main' && assertion.workflow_ref == 'Ceoloo/aion-infra/.github/workflows/qualify-solo-synthetic-staging.yml@refs/heads/main' && assertion.environment == 'solo-staging-synthetic' && assertion.event_name == 'workflow_dispatch' && assertion.actor_id == '${var.founder_id}' && assertion.ref_protected == 'true'",
+        "oidc": {
+          "issuer_uri": "https://token.actions.githubusercontent.com"
+        },
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_service_account_iam_member": {
+      "preflight_wif": {
+        "service_account_id": "${google_service_account.preflight.name}",
+        "role": "roles/iam.workloadIdentityUser",
+        "member": "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.preflight.name}/attribute.repository_id/${var.repo_id}",
+        "depends_on": [
+          "google_iam_workload_identity_pool_provider.preflight",
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_project_iam_custom_role": {
+      "preflight_metadata": {
+        "project": "${var.project_id}",
+        "role_id": "soloPreflightMetadata",
+        "title": "Solo preflight metadata GET only",
+        "permissions": [
+          "run.services.get",
+          "run.revisions.get"
+        ],
+        "depends_on": [
+          "google_project_service.services",
+          "terraform_data.target_guard"
+        ]
+      },
+      "review_object_get": {
+        "project": "${var.project_id}",
+        "role_id": "soloReviewObjectGet",
+        "title": "Read approved solo review object only",
+        "permissions": [
+          "storage.objects.get"
+        ],
+        "depends_on": [
+          "google_project_service.services",
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_project_iam_member": {
+      "preflight_metadata": {
+        "project": "${var.project_id}",
+        "role": "${google_project_iam_custom_role.preflight_metadata.name}",
+        "member": "serviceAccount:${google_service_account.preflight.email}",
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      }
+    },
+    "google_storage_bucket_iam_member": {
+      "preflight_evidence": {
+        "bucket": "${google_storage_bucket.review.name}",
+        "role": "${google_project_iam_custom_role.review_object_get.name}",
+        "member": "serviceAccount:${google_service_account.preflight.email}",
+        "condition": {
+          "title": "ReviewedSoloPrefix",
+          "expression": "resource.name.startsWith('projects/_/buckets/${google_storage_bucket.review.name}/objects/solo-staging-synthetic/')"
+        },
+        "depends_on": [
+          "terraform_data.target_guard"
+        ]
+      }
+    }
+  },
+  "output": {
+    "project_id": {
+      "value": "${var.project_id}",
+      "sensitive": true
+    },
+    "project_number": {
+      "value": "${data.google_project.target.number}",
+      "sensitive": true
+    },
+    "state_bucket": {
+      "value": "${google_storage_bucket.state.name}",
+      "sensitive": true
+    },
+    "review_bucket": {
+      "value": "${google_storage_bucket.review.name}",
+      "sensitive": true
+    },
+    "read_only_preflight_sa": {
+      "value": "${google_service_account.preflight.email}",
+      "sensitive": true
+    },
+    "review_wif": {
+      "value": "${google_iam_workload_identity_pool_provider.preflight.name}",
+      "sensitive": true
+    }
+  }
+}
