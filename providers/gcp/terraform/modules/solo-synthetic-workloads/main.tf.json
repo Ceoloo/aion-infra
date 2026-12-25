@@ -94,7 +94,7 @@
         "lifecycle": {
           "precondition": {
             "condition": "${var.activation_mode == \"approved-active\"}",
-            "error_message": "Blocked pending independently verified TLS, authenticated JWKS, database roles and separately approved activation patch. No tfvar bypass."
+            "error_message": "Blocked pending independently verified TLS, IAM-authenticated JWKS, database roles, supported service-wide scaling limits and separately approved activation patch. No tfvar bypass."
           }
         }
       }
@@ -107,8 +107,7 @@
         "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
         "deletion_protection": false,
         "scaling": {
-          "min_instance_count": 0,
-          "max_instance_count": 1
+          "min_instance_count": 0
         },
         "template": {
           "service_account": "aion-solo-runtime@${var.project_id}.iam.gserviceaccount.com",
@@ -242,8 +241,7 @@
         "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
         "deletion_protection": false,
         "scaling": {
-          "min_instance_count": 0,
-          "max_instance_count": 1
+          "min_instance_count": 0
         },
         "template": {
           "service_account": "aion-solo-keycloak@${var.project_id}.iam.gserviceaccount.com",

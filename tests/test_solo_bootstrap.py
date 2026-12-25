@@ -100,7 +100,8 @@ class TestSoloBootstrap(unittest.TestCase):
         services = workload["resource"]["google_cloud_run_v2_service"]
         for service in services.values():
             self.assertEqual(service["ingress"], "INGRESS_TRAFFIC_INTERNAL_ONLY")
-            self.assertEqual(service["scaling"], {"min_instance_count": 0, "max_instance_count": 1})
+            self.assertEqual(service["scaling"], {"min_instance_count": 0})
+            self.assertEqual(service["template"]["scaling"], {"min_instance_count": 0, "max_instance_count": 1})
             self.assertEqual(service["template"]["vpc_access"]["egress"], "ALL_TRAFFIC")
             self.assertFalse(service["template"]["containers"]["resources"]["startup_cpu_boost"])
         self.assertEqual(services["runtime"]["template"]["containers"]["resources"]["limits"]["memory"], "${var.runtime_memory}")
