@@ -124,6 +124,8 @@ module "runtime" {
   migration_service_account_email  = google_service_account.migration.email
   database_url_secret_id           = module.secrets.database_url_secret_id
   migration_database_url_secret_id = module.secrets.migration_database_url_secret_id
+  database_ca_pem                  = module.database.server_ca_pem
+  database_certificate_name        = module.database.server_certificate_name
 
   image           = var.image
   service_version = var.service_version

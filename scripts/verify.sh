@@ -51,6 +51,16 @@ if has 'POSTGRES_16' "$db" && has 'point_in_time_recovery' "$db" \
   ok DATABASE_PROVISIONING_CONFIG "PG16 + backups + PITR + private IP + del-protect"
 else bad DATABASE_PROVISIONING_CONFIG "missing a required DB setting"; fi
 
+# DATABASE_CERTIFICATE_VERIFICATION — both the service and the migrate job get
+# the database's CA and name; Runtime refuses to connect without them ---------
+rt=providers/gcp/terraform/modules/runtime/main.tf
+if [ "$(grep -c '"DATABASE_SSL_CA"' "$rt")" = 2 ] && [ "$(grep -c '"DATABASE_SSL_SERVER_NAME"' "$rt")" = 2 ] \
+   && has 'module.database.server_ca_pem' providers/gcp/terraform/environments/staging/main.tf \
+   && has 'module.database.server_ca_pem' providers/gcp/terraform/environments/production/main.tf \
+   && ! has 'DATABASE_SSL_REJECT_UNAUTHORIZED' providers; then
+  ok DATABASE_CERT_VERIFICATION "service + migrate job verify the instance CA and name"
+else bad DATABASE_CERT_VERIFICATION "CA or certificate name not wired"; fi
+
 # DB_ROLE_SEPARATION — the two least-privilege login roles are provisioned ---
 if has 'google_sql_user' "$db" && has 'aion_app' "$db" && has 'aion_migrator' "$db" \
    && has 'OWNER/superuser is never handed to the runtime' "$db"; then

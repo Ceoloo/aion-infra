@@ -91,6 +91,21 @@ gcloud run services update ${PREFIX}-runtime --project ${PROJECT_ID} --region ${
 
 App and migrator credentials rotate independently. See [security.md](security.md) §Rotation.
 
+## Rotate the database CA
+
+Google emails the project owners about three months before a server CA expires.
+Clients must trust the new CA **before** the instance starts using it:
+
+```bash
+I=aion-staging-pg
+gcloud sql ssl server-ca-certs create --instance "$I"    # add the new CA; the old one stays active
+terraform apply                                          # gives Runtime and the migrate job both CAs
+gcloud run jobs execute aion-staging-migrate --region us-central1 --wait
+gcloud sql ssl server-ca-certs rotate --instance "$I"    # the instance now uses the new CA
+# check /health/ready, run the migrate job again, then `terraform apply` once more
+# if either fails: gcloud sql ssl server-ca-certs rollback --instance "$I"
+```
+
 ## Restore database
 
 ```bash

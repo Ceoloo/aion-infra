@@ -71,8 +71,8 @@ password auth) is documented here rather than hidden.
 
 - Database on **private IP only**; no public exposure (aion-infra §13).
 - External runtime endpoint is HTTPS with Google-managed TLS (§36).
-- DB connections require TLS (`ssl_mode = ENCRYPTED_ONLY`; runtime uses
-  `sslmode=require`). See [networking.md](networking.md).
+- DB connections require TLS (`ssl_mode = ENCRYPTED_ONLY`; runtime
+  verifies the server's CA and name). See [networking.md](networking.md).
 
 ## Human access to the database (§38)
 

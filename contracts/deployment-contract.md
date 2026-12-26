@@ -64,6 +64,8 @@ The **runtime** receives:
 | `GIT_SHA` | | Running commit. |
 | `PORT` | | HTTP port (default 8080). |
 | `DATABASE_SSL` | | Require TLS to the DB (default true off-local). |
+| `DATABASE_SSL_CA` | | PEM bundle of the DB's CAs, when they are not publicly trusted. Not a secret. Also read by the migration execution. |
+| `DATABASE_SSL_SERVER_NAME` | | Name the DB certificate must carry, when it is not the URL's host. Needs `DATABASE_SSL_CA`. Also read by the migration execution. |
 
 The **migration execution** additionally receives:
 

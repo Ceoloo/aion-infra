@@ -11,7 +11,7 @@ shape — this repo forks no schema (aion-infra §11).
 |---|---|
 | PostgreSQL 16 | `database_version = "POSTGRES_16"` |
 | Encrypted at rest | Google-managed encryption (CMEK optional, not required Phase 3) |
-| Encrypted in transit | `ssl_mode = ENCRYPTED_ONLY`; clients use `sslmode=require` |
+| Encrypted in transit | `ssl_mode = ENCRYPTED_ONLY`; clients verify the instance CA and certificate name |
 | Automated backups | `backup_configuration.enabled = true`, daily at `03:00` UTC |
 | Point-in-time recovery | `point_in_time_recovery_enabled = true`, WAL retained `transaction_log_retention_days` (default 7) |
 | Production deletion protection | `deletion_protection` + `deletion_protection_enabled` (both true in prod) |
