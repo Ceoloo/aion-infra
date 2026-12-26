@@ -51,6 +51,22 @@ variable "migration_database_url_secret_id" {
   description = "Secret Manager secret ID holding the migration connection string."
 }
 
+# ── Database certificate verification (public values) ────────────────────────
+variable "database_ca_pem" {
+  type        = string
+  description = "PEM bundle of the CAs that may sign the database server certificate."
+
+  validation {
+    condition     = can(regex("-----BEGIN CERTIFICATE-----", var.database_ca_pem))
+    error_message = "database_ca_pem must contain at least one PEM certificate."
+  }
+}
+
+variable "database_certificate_name" {
+  type        = string
+  description = "Name the database server certificate must carry."
+}
+
 # ── Release metadata (surfaced via /health + logs) ──────────────────────────
 variable "service_version" {
   type        = string

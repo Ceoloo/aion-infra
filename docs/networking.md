@@ -31,10 +31,15 @@ Internet ──HTTPS(TLS)──▶ Cloud Run runtime ──Direct VPC egress─�
   (aion-infra §13). It is reachable only from inside the VPC over the private
   path.
 - `ssl_mode = ENCRYPTED_ONLY` — the instance refuses non-TLS connections.
-- The runtime connects with `sslmode=require`. Because the path is already
-  VPC-private, `require` (encrypted, no cert pinning) is an acceptable Phase 3
-  posture; upgrading to `verify-ca` with the server CA is a documented,
-  low-effort hardening step.
+- The runtime and the migrate job **verify the database's certificate**. Terraform
+  gives them the instance's own CA (`DATABASE_SSL_CA`) and the name the
+  certificate carries, `project:instance` (`DATABASE_SSL_SERVER_NAME`). The
+  `sslmode=require` in the URL cannot weaken this: Runtime ignores it when a CA
+  is set, and refuses a URL that asks for less.
+- This matches the default per-instance CA mode. Changing `server_ca_mode` to a
+  shared CA needs `DATABASE_SSL_SERVER_NAME` set to the instance's DNS name.
+- Each instance has its own CA and name, so a job pointed at a restored copy
+  needs that copy's values.
 
 There is **no** public-Postgres fallback in this design, so the "public
 connectivity unavoidable" tradeoff (§13) does not apply. If a future provider

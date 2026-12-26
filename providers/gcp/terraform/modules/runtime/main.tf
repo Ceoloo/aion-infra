@@ -91,6 +91,17 @@ resource "google_cloud_run_v2_service" "runtime" {
         }
       }
 
+      # Verify the database against its own CA and name. Needs a Runtime that
+      # reads DATABASE_SSL_SERVER_NAME; an older one keeps refusing to connect.
+      env {
+        name  = "DATABASE_SSL_CA"
+        value = var.database_ca_pem
+      }
+      env {
+        name  = "DATABASE_SSL_SERVER_NAME"
+        value = var.database_certificate_name
+      }
+
       # DATABASE_URL is injected from Secret Manager at start — never baked into
       # the image, never a plaintext env in state (aion-infra §14, §20).
       env {
@@ -179,6 +190,17 @@ resource "google_cloud_run_v2_job" "migrate" {
             name  = env.key
             value = env.value
           }
+        }
+
+        # Verify the database against its own CA and name. Needs a Runtime that
+        # reads DATABASE_SSL_SERVER_NAME; an older one keeps refusing to connect.
+        env {
+          name  = "DATABASE_SSL_CA"
+          value = var.database_ca_pem
+        }
+        env {
+          name  = "DATABASE_SSL_SERVER_NAME"
+          value = var.database_certificate_name
         }
 
         # The migration job — and ONLY it — receives the DDL credential.

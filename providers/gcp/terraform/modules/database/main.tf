@@ -93,6 +93,13 @@ resource "google_sql_database_instance" "postgres" {
   }
 }
 
+# Every CA the instance currently trusts, so a planned CA rotation can have both
+# the old and the new one in place (docs/runbook.md → "Rotate the database CA").
+data "google_sql_ca_certs" "postgres" {
+  project  = var.project_id
+  instance = google_sql_database_instance.postgres.name
+}
+
 # The application database that holds the aion-data canonical schema.
 resource "google_sql_database" "aion" {
   project  = var.project_id
