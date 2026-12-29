@@ -120,11 +120,11 @@ variable "database_ssl_reject_unauthorized" {
 
 variable "database_edition" {
   type        = string
-  description = "Optional explicit Cloud SQL edition; null preserves provider default."
-  default     = null
-  nullable    = true
+  description = "Explicit production Cloud SQL edition."
+  default     = "ENTERPRISE"
+  nullable    = false
   validation {
-    condition     = var.database_edition == null || contains(["ENTERPRISE", "ENTERPRISE_PLUS"], var.database_edition)
+    condition     = contains(["ENTERPRISE", "ENTERPRISE_PLUS"], var.database_edition)
     error_message = "Edition must be ENTERPRISE or ENTERPRISE_PLUS."
   }
 }

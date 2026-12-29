@@ -90,6 +90,11 @@ resource "google_sql_database_instance" "postgres" {
   depends_on = [var.private_vpc_connection]
 
   lifecycle {
+    precondition {
+      condition     = var.edition == null || !can(regex("^db-(custom-|f1-micro$|g1-small$|n1-|n2-|n2d-)", var.tier)) || var.edition == "ENTERPRISE"
+      error_message = "Custom, shared-core and general-purpose machine tiers require Cloud SQL Enterprise edition when explicitly configured."
+    }
+
     prevent_destroy = false # overridden per-environment; see production.
   }
 }

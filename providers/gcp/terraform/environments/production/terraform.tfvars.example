@@ -18,8 +18,8 @@ crm_provider                     = "ghl"
 database_ssl                     = true
 database_ssl_reject_unauthorized  = true
 
-# Optional explicit edition; null preserves the existing provider-default behavior.
-database_edition = null
+# Explicit edition required for PostgreSQL 16 custom/shared-core tiers.
+database_edition = "ENTERPRISE"
 database_availability_type = "REGIONAL"
 database_disk_size_gb = 10
 database_point_in_time_recovery = true
