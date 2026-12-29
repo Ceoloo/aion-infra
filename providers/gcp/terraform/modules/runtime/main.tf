@@ -107,11 +107,11 @@ resource "google_cloud_run_v2_service" "runtime" {
       dynamic "env" {
         for_each = {
           for k, v in {
-            AION_AUTH_MODE                     = var.auth_mode
-            AION_AUTH_PROVIDER                 = var.auth_provider
-            CRM_PROVIDER                       = var.crm_provider
-            DATABASE_SSL                       = var.database_ssl == null ? null : tostring(var.database_ssl)
-            DATABASE_SSL_REJECT_UNAUTHORIZED   = var.database_ssl_reject_unauthorized == null ? null : tostring(var.database_ssl_reject_unauthorized)
+            AION_AUTH_MODE                   = var.auth_mode
+            AION_AUTH_PROVIDER               = var.auth_provider
+            CRM_PROVIDER                     = var.crm_provider
+            DATABASE_SSL                     = var.database_ssl == null ? null : tostring(var.database_ssl)
+            DATABASE_SSL_REJECT_UNAUTHORIZED = var.database_ssl_reject_unauthorized == null ? null : tostring(var.database_ssl_reject_unauthorized)
           } : k => v if v != null
         }
         content {
