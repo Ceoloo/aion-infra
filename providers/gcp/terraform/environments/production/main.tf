@@ -85,11 +85,13 @@ module "database" {
 
   # Production: HA, deletion protection, PITR, longer backup retention.
   tier                           = var.database_tier
-  availability_type              = "REGIONAL"
-  point_in_time_recovery         = true
-  transaction_log_retention_days = 7
+  edition                        = var.database_edition
+  availability_type              = var.database_availability_type
+  disk_size_gb                   = var.database_disk_size_gb
+  point_in_time_recovery         = var.database_point_in_time_recovery
+  transaction_log_retention_days = var.database_transaction_log_retention_days
   deletion_protection            = true
-  retained_backups               = 30
+  retained_backups               = var.database_retained_backups
 
   app_password      = var.app_password
   migrator_password = var.migrator_password

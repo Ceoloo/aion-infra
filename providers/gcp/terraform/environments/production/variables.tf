@@ -117,3 +117,60 @@ variable "database_ssl_reject_unauthorized" {
     error_message = "Production database certificate verification cannot be disabled."
   }
 }
+
+variable "database_edition" {
+  type        = string
+  description = "Optional explicit Cloud SQL edition; null preserves provider default."
+  default     = null
+  nullable    = true
+  validation {
+    condition     = var.database_edition == null || contains(["ENTERPRISE", "ENTERPRISE_PLUS"], var.database_edition)
+    error_message = "Edition must be ENTERPRISE or ENTERPRISE_PLUS."
+  }
+}
+
+variable "database_availability_type" {
+  type        = string
+  description = "Cloud SQL availability; existing production default remains REGIONAL."
+  default     = "REGIONAL"
+  validation {
+    condition     = contains(["ZONAL", "REGIONAL"], var.database_availability_type)
+    error_message = "Availability must be ZONAL or REGIONAL."
+  }
+}
+
+variable "database_disk_size_gb" {
+  type        = number
+  description = "Initial disk size in GB."
+  default     = 10
+  validation {
+    condition     = var.database_disk_size_gb >= 10 && floor(var.database_disk_size_gb) == var.database_disk_size_gb
+    error_message = "Disk size must be an integer of at least 10 GB."
+  }
+}
+
+variable "database_point_in_time_recovery" {
+  type        = bool
+  description = "Enable point-in-time recovery."
+  default     = true
+}
+
+variable "database_transaction_log_retention_days" {
+  type        = number
+  description = "PITR transaction-log retention days."
+  default     = 7
+  validation {
+    condition     = var.database_transaction_log_retention_days >= 1 && var.database_transaction_log_retention_days <= 7 && floor(var.database_transaction_log_retention_days) == var.database_transaction_log_retention_days
+    error_message = "Transaction log retention must be an integer from 1 to 7."
+  }
+}
+
+variable "database_retained_backups" {
+  type        = number
+  description = "Automated backup count."
+  default     = 30
+  validation {
+    condition     = var.database_retained_backups >= 1 && floor(var.database_retained_backups) == var.database_retained_backups
+    error_message = "Retained backups must be a positive integer."
+  }
+}

@@ -45,12 +45,20 @@ variable "availability_type" {
   type        = string
   description = "ZONAL (staging) or REGIONAL/HA (production)."
   default     = "ZONAL"
+  validation {
+    condition     = contains(["ZONAL", "REGIONAL"], var.availability_type)
+    error_message = "Availability must be ZONAL or REGIONAL."
+  }
 }
 
 variable "disk_size_gb" {
   type        = number
   description = "Initial data disk size in GB (autoresize is enabled)."
   default     = 10
+  validation {
+    condition     = var.disk_size_gb >= 10 && floor(var.disk_size_gb) == var.disk_size_gb
+    error_message = "Disk size must be an integer of at least 10 GB."
+  }
 }
 
 # ── Backups / recovery ──────────────────────────────────────────────────────
@@ -64,12 +72,20 @@ variable "transaction_log_retention_days" {
   type        = number
   description = "Days of WAL retained for PITR (1–7 for Cloud SQL Postgres)."
   default     = 7
+  validation {
+    condition     = var.transaction_log_retention_days >= 1 && var.transaction_log_retention_days <= 7 && floor(var.transaction_log_retention_days) == var.transaction_log_retention_days
+    error_message = "Transaction log retention must be an integer from 1 to 7."
+  }
 }
 
 variable "retained_backups" {
   type        = number
   description = "Number of automated backups retained."
   default     = 7
+  validation {
+    condition     = var.retained_backups >= 1 && floor(var.retained_backups) == var.retained_backups
+    error_message = "Retained backups must be a positive integer."
+  }
 }
 
 variable "backup_start_time" {
@@ -127,4 +143,14 @@ variable "migrator_password" {
   type        = string
   description = "Migrator role password (sensitive; injected, never committed)."
   sensitive   = true
+}
+
+variable "edition" {
+  type        = string
+  description = "Optional Cloud SQL edition; null preserves provider default."
+  default     = null
+  validation {
+    condition     = var.edition == null || contains(["ENTERPRISE", "ENTERPRISE_PLUS"], var.edition)
+    error_message = "Edition must be ENTERPRISE or ENTERPRISE_PLUS."
+  }
 }
