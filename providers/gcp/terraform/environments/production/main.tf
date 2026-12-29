@@ -121,6 +121,15 @@ module "runtime" {
   database_url_secret_id           = module.secrets.database_url_secret_id
   migration_database_url_secret_id = module.secrets.migration_database_url_secret_id
 
+  # Secret metadata only; payload and IAM remain separately governed.
+  auth_mode                       = var.auth_mode
+  auth_provider                   = var.auth_provider
+  gateway_api_keys_secret_id      = var.gateway_api_keys_secret_id
+  gateway_api_keys_secret_version = var.gateway_api_keys_secret_version
+  crm_provider                    = var.crm_provider
+  database_ssl                    = var.database_ssl
+  database_ssl_reject_unauthorized = var.database_ssl_reject_unauthorized
+
   image           = var.image
   service_version = var.service_version
   git_sha         = var.git_sha

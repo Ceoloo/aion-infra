@@ -103,6 +103,36 @@ resource "google_cloud_run_v2_service" "runtime" {
         }
       }
 
+      # Production-only inputs are omitted for existing non-production callers.
+      dynamic "env" {
+        for_each = {
+          for k, v in {
+            AION_AUTH_MODE                     = var.auth_mode
+            AION_AUTH_PROVIDER                 = var.auth_provider
+            CRM_PROVIDER                       = var.crm_provider
+            DATABASE_SSL                       = var.database_ssl == null ? null : tostring(var.database_ssl)
+            DATABASE_SSL_REJECT_UNAUTHORIZED   = var.database_ssl_reject_unauthorized == null ? null : tostring(var.database_ssl_reject_unauthorized)
+          } : k => v if v != null
+        }
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+      # Existing secret is populated and permissioned outside this release.
+      dynamic "env" {
+        for_each = var.gateway_api_keys_secret_id == null || var.gateway_api_keys_secret_version == null ? [] : [1]
+        content {
+          name = "AION_GATEWAY_API_KEYS"
+          value_source {
+            secret_key_ref {
+              secret  = var.gateway_api_keys_secret_id
+              version = var.gateway_api_keys_secret_version
+            }
+          }
+        }
+      }
+
       resources {
         limits = {
           cpu    = var.cpu

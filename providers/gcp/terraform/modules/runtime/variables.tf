@@ -130,3 +130,63 @@ variable "deletion_protection" {
   description = "Cloud Run deletion protection (true for production)."
   default     = false
 }
+
+# Production Runtime authentication contract. Only secret metadata enters Terraform.
+variable "auth_mode" {
+  type = string
+  default = null
+  validation {
+    condition = var.auth_mode == null || var.auth_mode == "required"
+    error_message = "Production Runtime authentication must be required."
+  }
+}
+variable "auth_provider" {
+  type = string
+  default = null
+  validation {
+    condition = var.auth_provider == null || var.auth_provider == "api-key"
+    error_message = "This release supports the approved api-key provider only."
+  }
+}
+variable "gateway_api_keys_secret_id" {
+  type = string
+  description = "Existing dedicated gateway credential secret ID; no payload. Null preserves legacy non-production callers."
+  default = null
+  validation {
+    condition = var.gateway_api_keys_secret_id == null || can(regex("^[A-Za-z0-9_-]+$", var.gateway_api_keys_secret_id))
+    error_message = "Supply a non-empty Secret Manager secret ID."
+  }
+}
+variable "gateway_api_keys_secret_version" {
+  type = string
+  description = "Approved numeric secret version; latest is prohibited. Null preserves legacy non-production callers."
+  default = null
+  validation {
+    condition = var.gateway_api_keys_secret_version == null || can(regex("^[1-9][0-9]*$", var.gateway_api_keys_secret_version))
+    error_message = "Supply a positive numeric secret version."
+  }
+}
+variable "crm_provider" {
+  type = string
+  default = null
+  validation {
+    condition = var.crm_provider == null || contains(["ghl", "twenty"], var.crm_provider)
+    error_message = "CRM provider must be explicitly supported."
+  }
+}
+variable "database_ssl" {
+  type = bool
+  default = null
+  validation {
+    condition = var.database_ssl == null || var.database_ssl
+    error_message = "Production database TLS cannot be disabled."
+  }
+}
+variable "database_ssl_reject_unauthorized" {
+  type = bool
+  default = null
+  validation {
+    condition = var.database_ssl_reject_unauthorized == null || var.database_ssl_reject_unauthorized
+    error_message = "Production database certificate verification cannot be disabled."
+  }
+}

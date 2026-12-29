@@ -59,3 +59,61 @@ variable "invoker_members" {
   description = "Authenticated IAM members allowed to invoke the runtime."
   default     = []
 }
+
+# Production Runtime authentication contract. Only secret metadata enters Terraform.
+variable "auth_mode" {
+  type = string
+  default = "required"
+  validation {
+    condition = var.auth_mode == "required"
+    error_message = "Production Runtime authentication must be required."
+  }
+}
+variable "auth_provider" {
+  type = string
+  default = "api-key"
+  validation {
+    condition = var.auth_provider == "api-key"
+    error_message = "This release supports the approved api-key provider only."
+  }
+}
+variable "gateway_api_keys_secret_id" {
+  type = string
+  description = "Existing dedicated gateway credential secret ID; no payload."
+  validation {
+    condition = can(regex("^[A-Za-z0-9_-]+$", var.gateway_api_keys_secret_id))
+    error_message = "Supply a non-empty Secret Manager secret ID."
+  }
+}
+variable "gateway_api_keys_secret_version" {
+  type = string
+  description = "Approved numeric secret version; latest is prohibited."
+  validation {
+    condition = can(regex("^[1-9][0-9]*$", var.gateway_api_keys_secret_version))
+    error_message = "Supply a positive numeric secret version."
+  }
+}
+variable "crm_provider" {
+  type = string
+  default = "ghl"
+  validation {
+    condition = contains(["ghl", "twenty"], var.crm_provider)
+    error_message = "CRM provider must be explicitly supported."
+  }
+}
+variable "database_ssl" {
+  type = bool
+  default = true
+  validation {
+    condition = var.database_ssl
+    error_message = "Production database TLS cannot be disabled."
+  }
+}
+variable "database_ssl_reject_unauthorized" {
+  type = bool
+  default = true
+  validation {
+    condition = var.database_ssl_reject_unauthorized
+    error_message = "Production database certificate verification cannot be disabled."
+  }
+}
