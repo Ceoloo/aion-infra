@@ -114,19 +114,21 @@ resource "google_sql_database" "aion" {
 # Runtime application role — DML only. GRANT/REVOKE narrowing is applied by
 # grants.sql (from the aion-runtime image) through the migration identity (docs/database.md).
 resource "google_sql_user" "app" {
-  project         = var.project_id
-  instance        = google_sql_database_instance.postgres.name
-  name            = var.app_user
-  password        = var.app_password
-  deletion_policy = "ABANDON"
+  project             = var.project_id
+  instance            = google_sql_database_instance.postgres.name
+  name                = var.app_user
+  password_wo         = var.app_password
+  password_wo_version = var.credential_version
+  deletion_policy     = "ABANDON"
 }
 
 # Migration/admin role — owns the schema, holds DDL. Used ONLY by the migration
 # job, never by the long-running runtime (aion-infra §16–17).
 resource "google_sql_user" "migrator" {
-  project         = var.project_id
-  instance        = google_sql_database_instance.postgres.name
-  name            = var.migrator_user
-  password        = var.migrator_password
-  deletion_policy = "ABANDON"
+  project             = var.project_id
+  instance            = google_sql_database_instance.postgres.name
+  name                = var.migrator_user
+  password_wo         = var.migrator_password
+  password_wo_version = var.credential_version
+  deletion_policy     = "ABANDON"
 }

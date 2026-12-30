@@ -170,7 +170,7 @@ variable "crm_provider" {
   type    = string
   default = null
   validation {
-    condition     = var.crm_provider == null || contains(["ghl", "twenty"], var.crm_provider)
+    condition     = var.crm_provider == null ? true : contains(["ghl", "twenty"], var.crm_provider)
     error_message = "CRM provider must be explicitly supported."
   }
 }
@@ -178,7 +178,7 @@ variable "database_ssl" {
   type    = bool
   default = null
   validation {
-    condition     = var.database_ssl == null || var.database_ssl
+    condition     = var.database_ssl == null ? true : var.database_ssl
     error_message = "Production database TLS cannot be disabled."
   }
 }
@@ -186,7 +186,7 @@ variable "database_ssl_reject_unauthorized" {
   type    = bool
   default = null
   validation {
-    condition     = var.database_ssl_reject_unauthorized == null || var.database_ssl_reject_unauthorized
+    condition     = var.database_ssl_reject_unauthorized == null ? true : var.database_ssl_reject_unauthorized
     error_message = "Production database certificate verification cannot be disabled."
   }
 }

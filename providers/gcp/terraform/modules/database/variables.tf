@@ -128,6 +128,7 @@ variable "app_user" {
 }
 
 variable "app_password" {
+  ephemeral   = true
   type        = string
   description = "Application role password (sensitive; injected, never committed)."
   sensitive   = true
@@ -140,6 +141,7 @@ variable "migrator_user" {
 }
 
 variable "migrator_password" {
+  ephemeral   = true
   type        = string
   description = "Migrator role password (sensitive; injected, never committed)."
   sensitive   = true
@@ -150,7 +152,16 @@ variable "edition" {
   description = "Optional Cloud SQL edition; null preserves provider default."
   default     = null
   validation {
-    condition     = var.edition == null || contains(["ENTERPRISE", "ENTERPRISE_PLUS"], var.edition)
+    condition     = var.edition == null ? true : contains(["ENTERPRISE", "ENTERPRISE_PLUS"], var.edition)
     error_message = "Edition must be ENTERPRISE or ENTERPRISE_PLUS."
+  }
+}
+
+variable "credential_version" {
+  description = "Positive nonsecret credential rotation counter."
+  type        = number
+  validation {
+    condition     = var.credential_version >= 1 && floor(var.credential_version) == var.credential_version
+    error_message = "Credential version must be a positive integer."
   }
 }

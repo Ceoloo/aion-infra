@@ -16,12 +16,14 @@ variable "database_tier" {
 }
 
 variable "app_password" {
+  ephemeral   = true
   type        = string
   description = "Password for the aion_app role."
   sensitive   = true
 }
 
 variable "migrator_password" {
+  ephemeral   = true
   type        = string
   description = "Password for the aion_migrator role."
   sensitive   = true
@@ -172,5 +174,15 @@ variable "database_retained_backups" {
   validation {
     condition     = var.database_retained_backups >= 1 && floor(var.database_retained_backups) == var.database_retained_backups
     error_message = "Retained backups must be a positive integer."
+  }
+}
+
+variable "credential_version" {
+  description = "Nonsecret rotation counter shared by database users and URL secret versions."
+  type        = number
+  default     = 1
+  validation {
+    condition     = var.credential_version >= 1 && floor(var.credential_version) == var.credential_version
+    error_message = "Credential version must be a positive integer."
   }
 }

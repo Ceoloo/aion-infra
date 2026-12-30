@@ -10,8 +10,8 @@
 #   * the MIGRATION service account may read MIGRATION_DATABASE_URL only;
 #   * nobody else is granted access here.
 #
-# Secret VALUES are supplied from sensitive variables (assembled from Cloud SQL
-# outputs + injected passwords). They are marked sensitive so they are not
+# Secret VALUES are supplied from ephemeral sensitive variables (assembled from Cloud SQL
+# outputs + injected passwords). They are delivered through write-only arguments so they are not
 # printed in plan/apply logs. Rotation = add a new secret version + redeploy
 # (docs/runbook.md → "Rotate database credentials").
 
@@ -35,8 +35,9 @@ resource "google_secret_manager_secret" "database_url" {
 }
 
 resource "google_secret_manager_secret_version" "database_url" {
-  secret      = google_secret_manager_secret.database_url.id
-  secret_data = var.database_url
+  secret                 = google_secret_manager_secret.database_url.id
+  secret_data_wo         = var.database_url
+  secret_data_wo_version = var.credential_version
 }
 
 resource "google_secret_manager_secret_iam_member" "runtime_reads_database_url" {
@@ -58,8 +59,9 @@ resource "google_secret_manager_secret" "migration_database_url" {
 }
 
 resource "google_secret_manager_secret_version" "migration_database_url" {
-  secret      = google_secret_manager_secret.migration_database_url.id
-  secret_data = var.migration_database_url
+  secret                 = google_secret_manager_secret.migration_database_url.id
+  secret_data_wo         = var.migration_database_url
+  secret_data_wo_version = var.credential_version
 }
 
 resource "google_secret_manager_secret_iam_member" "migrator_reads_migration_url" {

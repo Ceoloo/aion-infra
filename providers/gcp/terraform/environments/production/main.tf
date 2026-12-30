@@ -93,8 +93,9 @@ module "database" {
   deletion_protection            = true
   retained_backups               = var.database_retained_backups
 
-  app_password      = var.app_password
-  migrator_password = var.migrator_password
+  app_password       = var.app_password
+  migrator_password  = var.migrator_password
+  credential_version = var.credential_version
 }
 
 module "secrets" {
@@ -105,6 +106,8 @@ module "secrets" {
 
   database_url           = "postgresql://${module.database.app_user}:${var.app_password}@${module.database.private_ip_address}:5432/${module.database.database_name}?sslmode=require"
   migration_database_url = "postgresql://${module.database.migrator_user}:${var.migrator_password}@${module.database.private_ip_address}:5432/${module.database.database_name}?sslmode=require"
+
+  credential_version = var.credential_version
 
   runtime_service_account_email   = google_service_account.runtime.email
   migration_service_account_email = google_service_account.migration.email
