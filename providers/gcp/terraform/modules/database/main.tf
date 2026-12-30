@@ -30,6 +30,7 @@ resource "google_sql_database_instance" "postgres" {
 
   settings {
     tier              = var.tier
+    edition           = var.edition
     availability_type = var.availability_type
     disk_type         = "PD_SSD"
     disk_size         = var.disk_size_gb
@@ -89,6 +90,11 @@ resource "google_sql_database_instance" "postgres" {
   depends_on = [var.private_vpc_connection]
 
   lifecycle {
+    precondition {
+      condition     = var.edition == null || !can(regex("^db-(custom-|f1-micro$|g1-small$|n1-|n2-|n2d-)", var.tier)) || var.edition == "ENTERPRISE"
+      error_message = "Custom, shared-core and general-purpose machine tiers require Cloud SQL Enterprise edition when explicitly configured."
+    }
+
     prevent_destroy = false # overridden per-environment; see production.
   }
 }
@@ -108,19 +114,21 @@ resource "google_sql_database" "aion" {
 # Runtime application role — DML only. GRANT/REVOKE narrowing is applied by
 # grants.sql (from the aion-runtime image) through the migration identity (docs/database.md).
 resource "google_sql_user" "app" {
-  project         = var.project_id
-  instance        = google_sql_database_instance.postgres.name
-  name            = var.app_user
-  password        = var.app_password
-  deletion_policy = "ABANDON"
+  project             = var.project_id
+  instance            = google_sql_database_instance.postgres.name
+  name                = var.app_user
+  password_wo         = var.app_password
+  password_wo_version = var.credential_version
+  deletion_policy     = "ABANDON"
 }
 
 # Migration/admin role — owns the schema, holds DDL. Used ONLY by the migration
 # job, never by the long-running runtime (aion-infra §16–17).
 resource "google_sql_user" "migrator" {
-  project         = var.project_id
-  instance        = google_sql_database_instance.postgres.name
-  name            = var.migrator_user
-  password        = var.migrator_password
-  deletion_policy = "ABANDON"
+  project             = var.project_id
+  instance            = google_sql_database_instance.postgres.name
+  name                = var.migrator_user
+  password_wo         = var.migrator_password
+  password_wo_version = var.credential_version
+  deletion_policy     = "ABANDON"
 }

@@ -7,3 +7,21 @@ notification_email = "ops@example.com"
 # Passwords injected from CI secret material, NOT set here:
 #   export TF_VAR_app_password=...
 #   export TF_VAR_migrator_password=...
+
+# Gateway secret must already exist and contain an approved principal list.
+# Supply these metadata inputs through controlled CI configuration:
+# gateway_api_keys_secret_id      = "REPLACE_WITH_APPROVED_SECRET_ID"
+# gateway_api_keys_secret_version = "REPLACE_WITH_APPROVED_NUMERIC_VERSION"
+auth_mode                        = "required"
+auth_provider                    = "api-key"
+crm_provider                     = "ghl"
+database_ssl                     = true
+database_ssl_reject_unauthorized  = true
+
+# Explicit edition required for PostgreSQL 16 custom/shared-core tiers.
+database_edition = "ENTERPRISE"
+database_availability_type = "REGIONAL"
+database_disk_size_gb = 10
+database_point_in_time_recovery = true
+database_transaction_log_retention_days = 7
+database_retained_backups = 30

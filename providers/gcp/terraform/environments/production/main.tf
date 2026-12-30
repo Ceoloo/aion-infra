@@ -85,14 +85,17 @@ module "database" {
 
   # Production: HA, deletion protection, PITR, longer backup retention.
   tier                           = var.database_tier
-  availability_type              = "REGIONAL"
-  point_in_time_recovery         = true
-  transaction_log_retention_days = 7
+  edition                        = var.database_edition
+  availability_type              = var.database_availability_type
+  disk_size_gb                   = var.database_disk_size_gb
+  point_in_time_recovery         = var.database_point_in_time_recovery
+  transaction_log_retention_days = var.database_transaction_log_retention_days
   deletion_protection            = true
-  retained_backups               = 30
+  retained_backups               = var.database_retained_backups
 
-  app_password      = var.app_password
-  migrator_password = var.migrator_password
+  app_password       = var.app_password
+  migrator_password  = var.migrator_password
+  credential_version = var.credential_version
 }
 
 module "secrets" {
@@ -103,6 +106,8 @@ module "secrets" {
 
   database_url           = "postgresql://${module.database.app_user}:${var.app_password}@${module.database.private_ip_address}:5432/${module.database.database_name}?sslmode=require"
   migration_database_url = "postgresql://${module.database.migrator_user}:${var.migrator_password}@${module.database.private_ip_address}:5432/${module.database.database_name}?sslmode=require"
+
+  credential_version = var.credential_version
 
   runtime_service_account_email   = google_service_account.runtime.email
   migration_service_account_email = google_service_account.migration.email
@@ -120,6 +125,15 @@ module "runtime" {
   migration_service_account_email  = google_service_account.migration.email
   database_url_secret_id           = module.secrets.database_url_secret_id
   migration_database_url_secret_id = module.secrets.migration_database_url_secret_id
+
+  # Secret metadata only; payload and IAM remain separately governed.
+  auth_mode                        = var.auth_mode
+  auth_provider                    = var.auth_provider
+  gateway_api_keys_secret_id       = var.gateway_api_keys_secret_id
+  gateway_api_keys_secret_version  = var.gateway_api_keys_secret_version
+  crm_provider                     = var.crm_provider
+  database_ssl                     = var.database_ssl
+  database_ssl_reject_unauthorized = var.database_ssl_reject_unauthorized
 
   image           = var.image
   service_version = var.service_version

@@ -13,12 +13,14 @@ variable "region" {
 # Supplied via TF_VAR_app_password / TF_VAR_migrator_password from CI secret
 # material, or an untracked *.auto.tfvars. See docs/security.md.
 variable "app_password" {
+  ephemeral   = true
   type        = string
   description = "Password for the aion_app role."
   sensitive   = true
 }
 
 variable "migrator_password" {
+  ephemeral   = true
   type        = string
   description = "Password for the aion_migrator role."
   sensitive   = true
@@ -56,4 +58,14 @@ variable "invoker_members" {
   type        = list(string)
   description = "Authenticated IAM members allowed to invoke the runtime (e.g. CI smoke-test SA)."
   default     = []
+}
+
+variable "credential_version" {
+  description = "Nonsecret rotation counter shared by database users and URL secret versions."
+  type        = number
+  default     = 1
+  validation {
+    condition     = var.credential_version >= 1 && floor(var.credential_version) == var.credential_version
+    error_message = "Credential version must be a positive integer."
+  }
 }
