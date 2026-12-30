@@ -37,7 +37,7 @@ concurrency:
 
 env:
   REGION: us-central1
-  TF_VERSION: 1.9.8
+  TF_VERSION: 1.11.4
 
 jobs:
   # Resolve the immutable image to deploy. An explicit input wins; otherwise the
