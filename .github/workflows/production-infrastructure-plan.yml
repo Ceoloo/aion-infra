@@ -1,0 +1,82 @@
+name: production-infrastructure-plan
+on:
+  workflow_dispatch:
+    inputs:
+      runtime_image:
+        description: Approved immutable OCI digest
+        required: true
+        type: string
+      runtime_git_sha:
+        description: Runtime source commit
+        required: true
+        type: string
+      service_version:
+        description: Approved Runtime release
+        required: true
+        type: string
+      build_time:
+        description: Verified Runtime build timestamp
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: production-infrastructure-plan
+  cancel-in-progress: false
+jobs:
+  validate-contract:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      IMAGE: ${{ inputs.runtime_image }}
+      RUNTIME_SHA: ${{ inputs.runtime_git_sha }}
+      SERVICE_VERSION: ${{ inputs.service_version }}
+      BUILD_TIME: ${{ inputs.build_time }}
+      GATEWAY_ID: ${{ vars.PRODUCTION_GATEWAY_API_KEYS_SECRET_ID }}
+      GATEWAY_VERSION: ${{ vars.PRODUCTION_GATEWAY_API_KEYS_SECRET_VERSION }}
+      CREDENTIAL_VERSION: ${{ vars.PRODUCTION_CREDENTIAL_VERSION }}
+      INVOKERS: ${{ vars.PRODUCTION_RUNTIME_INVOKER_MEMBERS }}
+      NOTIFICATION_EMAIL: ${{ vars.PRODUCTION_NOTIFICATION_EMAIL }}
+      PROJECT: ${{ vars.GCP_PROJECT_PRODUCTION }}
+      STATE_BUCKET: ${{ vars.GCP_TFSTATE_BUCKET_PRODUCTION }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.11.4"
+          terraform_wrapper: false
+      - name: Validate protected input contract without printing values
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$IMAGE" =~ ^ghcr\.io/ceoloo/aion-runtime@sha256:[0-9a-f]{64}$ ]]
+          [[ "$RUNTIME_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GATEWAY_ID" =~ ^[A-Za-z0-9_-]+$ ]]
+          [[ "$GATEWAY_VERSION" =~ ^[1-9][0-9]*$ ]]
+          [[ "$CREDENTIAL_VERSION" =~ ^[1-9][0-9]*$ ]]
+          test "$PROJECT" = aion-foundation-core
+          test "$STATE_BUCKET" = aion-core-154213589008-production-tfstate
+          for name in SERVICE_VERSION BUILD_TIME NOTIFICATION_EMAIL; do test -n "${!name}"; done
+          python3 - <<'PY2'
+          import json,os,re,datetime
+          a=json.loads(os.environ['INVOKERS'])
+          assert isinstance(a,list) and a and all(isinstance(x,str) and re.fullmatch(r'serviceAccount:[^\s@]+@[^\s@]+',x) for x in a)
+          datetime.datetime.fromisoformat(os.environ['BUILD_TIME'].replace('Z','+00:00'))
+          PY2
+      - name: Offline Terraform validation only
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=providers/gcp/terraform/environments/production
+          terraform fmt -check -recursive providers/gcp/terraform
+          # Isolated copy, no backend initialization, no state or plan.
+          t="$(mktemp -d)"
+          cp -a providers/gcp/terraform "$t/"
+          python3 - "$t/terraform/environments/production/versions.tf" <<'PY2'
+          import sys,re,pathlib
+          p=pathlib.Path(sys.argv[1]); s=p.read_text(); s,n=re.subn(r'backend\s+"gcs"\s*\{[^}]*\}', '',s); assert n==1; p.write_text(s)
+          PY2
+          terraform -chdir="$t/terraform/environments/production" init -backend=false -lockfile=readonly -input=false
+          terraform -chdir="$t/terraform/environments/production" validate
+          rm -rf "$t"
