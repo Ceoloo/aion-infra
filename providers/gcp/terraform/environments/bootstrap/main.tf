@@ -31,13 +31,23 @@ resource "google_storage_bucket" "tfstate" {
     enabled = true
   }
 
+  soft_delete_policy {
+    retention_duration_seconds = 604800
+  }
+
   lifecycle_rule {
     condition {
-      num_newer_versions = 20
+      age                = 30
+      num_newer_versions = 3
+      with_state         = "ARCHIVED"
     }
     action {
       type = "Delete"
     }
+  }
+
+  lifecycle {
+    prevent_destroy = true
   }
 
   labels = {
